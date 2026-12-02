@@ -1,4 +1,4 @@
-/* 돈워리 베이비해피 앱 화면. 규칙·데이터 계산은 app/prototype/index.html과 같아요. */
+/* 돈워리 베이비해피 앱 화면 v2 (설문 + 조건 맞춰 보기). 날짜 계산 규칙은 app/prototype/index.html과 같아요. */
 const D = window.AIHYETAEK_DATA;
 D.national.forEach((r, i) => r._id = 'n' + i);
 D.local.forEach((r, i) => r._id = 'l' + i);
@@ -13,13 +13,62 @@ const TODAY = (() => {
 const MIN_DATE = '2018-01-01', MAX_DATE = '2027-12-31';
 const ORD_TXT = ['', '첫째', '둘째', '셋째 이상'];
 const GUS = [...new Set(D.local.map(r => r.구군))].sort((a, b) => a.localeCompare(b, 'ko'));
+const SIDOS = ['서울특별시', '부산광역시', '대구광역시', '인천광역시', '광주광역시', '대전광역시', '울산광역시', '세종특별자치시', '경기도', '강원특별자치도', '충청북도', '충청남도', '전북특별자치도', '전라남도', '경상북도', '경상남도', '제주특별자치도'];
+const READY_SIDO = '부산광역시';
 
-/* ---------- 저장 ---------- */
-const KEY = 'aihyetaek.v1';
-const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.gu && s.birth && s.order ? s : null; } catch (e) { return null; } };
-const save = s => { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} };
-let STATE = load();
-let DRAFT = Object.assign({ gu: '', birth: '', order: 0 }, STATE || {});
+/* 2026년 기준 중위소득 (월, 원). 출처: 보건복지부 고시 '2026년 기준 중위소득' (4인 6,494,738원, 전년 대비 6.51% 인상)
+   https://www.mohw.go.kr/menu.es?mid=a10708010900  · 복지로 안내 https://www.bokjiro.go.kr/ssis-tbu/cms/pc/news/promotion/1308418_1118.html
+   7인 이상은 7인 값으로 계산해요(8인 이상 증가분은 고시 원문에서 확인 필요). */
+const MEDIAN_2026 = { 1: 2564238, 2: 4199292, 3: 5359036, 4: 6494738, 5: 7556719, 6: 8555952, 7: 9515150 };
+const MEDIAN_SRC = 'https://www.mohw.go.kr/menu.es?mid=a10708010900';
+const BANDS = [50, 100, 150, 180, 200];
+const bandLabel = b => b === '?' || b === '' || b == null ? '잘 모르겠어요' : +b === 999 ? '중위 200% 초과' : `중위 ${b}% 이하`;
+
+/* ---------- 설문 선택지 ---------- */
+const OPT = {
+  sit: [['prep', '임신 준비 중'], ['infert', '난임 진단·시술 중'], ['preg', '임신 중'], ['born', '아이를 낳았어요'], ['raising', '아이를 키우고 있어요']],
+  infStage: [['diag', '진단만'], ['iui', '인공수정'], ['ivf_fresh', '체외수정(신선)'], ['ivf_frozen', '체외수정(동결)'], ['egg', '난자 채취·동결']],
+  marriage: [['legal', '법적 혼인'], ['de', '사실혼']],
+  order: [[1, '첫째'], [2, '둘째'], [3, '셋째 이상']],
+  twin: [['n', '한 명이에요'], ['y', '쌍둥이(이상)예요']],
+  dual: [['dual', '맞벌이예요'], ['single', '한 사람만 일해요'], ['none', '둘 다 일하지 않아요']],
+  empMe: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요']],
+  empSp: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요'], ['none', '배우자가 없어요']],
+  hh: [['single_parent', '한부모'], ['grand', '조손'], ['disab', '장애(부모 또는 아이)'], ['basic', '기초생활·차상위'], ['teen', '청소년 산모'], ['multicult', '다문화'], ['none', '해당 없음']],
+  months: [['lt6', '6개월 미만'], ['6to12', '6개월~1년'], ['gt12', '1년 이상']],
+};
+const INF_TOKEN = { diag: '진단', iui: '인공수정', ivf_fresh: '체외수정_신선', ivf_frozen: '체외수정_동결', egg: '난자채취' };
+const INF_LABEL = { 진단: '진단', 인공수정: '인공수정', 체외수정_신선: '체외수정(신선)', 체외수정_동결: '체외수정(동결)', 난자채취: '난자 채취·동결' };
+const HH_TOKEN = { single_parent: '한부모', grand: '조손', disab: '장애', basic: '기초생활', teen: '청소년산모', multicult: '다문화' };
+const optTxt = (k, v) => (OPT[k].find(o => String(o[0]) === String(v)) || [0, ''])[1];
+
+/* ---------- 저장 (v2, v1 정보는 옮겨 와요) ---------- */
+const KEY = 'aihyetaek.v2', KEY1 = 'aihyetaek.v1';
+const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '',
+  income: '', hhN: '', incM: '', dual: '', empMe: '', empSp: '', hh: null, months: '' };
+function loadStore() {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY));
+    if (s && typeof s === 'object') return s;
+  } catch (e) {}
+  try {   // v1 → v2
+    const o = JSON.parse(localStorage.getItem(KEY1));
+    if (o && o.gu && o.birth && o.order) {
+      const m = { ...BLANK, sido: READY_SIDO, gu: o.gu, birth: o.birth, order: +o.order, sit: [new Date(o.birth + 'T00:00:00') > TODAY ? 'preg' : 'born'], done: true };
+      localStorage.setItem(KEY, JSON.stringify(m)); return m;
+    }
+  } catch (e) {}
+  return null;
+}
+const store = loadStore();
+let DRAFT = Object.assign({}, BLANK, store || {}); delete DRAFT.done;
+let STATE = store && store.done ? Object.assign({}, DRAFT) : null;
+const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(Object.assign({}, DRAFT, { done: !!STATE }))); } catch (e) {} };
+function setAns(k, v) {
+  DRAFT[k] = v;
+  if (STATE) { STATE = Object.assign({}, DRAFT); CACHE = null; }
+  persist();
+}
 
 /* ---------- 도우미 (프로토타입과 동일) ---------- */
 const esc = s => (s || '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -95,152 +144,446 @@ const per = r => {
   return `적용 기간 ${s || '처음'} ~ ${e || '지금까지'} (${r.적용기준.split('(')[0]} 기준)`;
 };
 
-/* ---------- 찾기 (프로토타입 run()과 같은 규칙) ---------- */
+
+/* ---------- 조건 맞춰 보기 ---------- */
+const STATUS = { ok: '받을 수 있어요', unk: '확인이 필요해요', no: '해당 안 될 수 있어요' };
+const splitV = v => (v || '').split(/[|;]/).map(x => x.trim()).filter(Boolean);
+const sidoShort = s => (s || '').replace(/(특별시|광역시|특별자치시|특별자치도|도)$/, '') || '부산';
+const hasSit = (S, k) => Array.isArray(S.sit) && S.sit.includes(k);
+const sitKnown = S => Array.isArray(S.sit) && S.sit.length && !S.sit.includes('?');
+const known = v => v !== '' && v != null && v !== '?';
+const birthOf = S => /^\d{4}-\d{2}-\d{2}$/.test(S.birth || '') ? d(S.birth) : null;
+
+// 지금 상황 → 조건_단계 값
+function myStages(S) {
+  if (!sitKnown(S)) return null;
+  const st = new Set(), b = birthOf(S);
+  if (hasSit(S, 'prep')) st.add('임신준비');
+  if (hasSit(S, 'infert')) { st.add('난임'); st.add('임신준비'); }
+  if (hasSit(S, 'preg')) { st.add('임신'); st.add('출산'); st.add('영유아'); }
+  const ageY = b ? (TODAY - b) / 864e5 / 365.25 : null;
+  if (hasSit(S, 'born')) { st.add('출산'); if (ageY == null || ageY < 7) st.add('영유아'); else st.add('아동'); }
+  if (hasSit(S, 'raising')) { if (ageY == null) { st.add('영유아'); st.add('아동'); } else st.add(ageY < 7 ? '영유아' : '아동'); if (ageY != null && ageY < 1.2) st.add('출산'); }
+  return st;
+}
+function stageCheck(r, S) {
+  const need = splitV(r.조건_단계);
+  if (!need.length) return null;
+  const mine = myStages(S);
+  if (!mine) return { k: '지금 상황', st: 'unk', txt: `${need.join('·')} 단계 혜택이에요. 지금 상황을 몰라 확인이 필요해요` };
+  return need.some(x => mine.has(x)) ? { k: '지금 상황', st: 'ok', txt: `지금 상황(${need.join('·')})에 맞아요` }
+    : { k: '지금 상황', st: 'no', txt: `${need.join('·')} 단계에 받는 혜택이에요` };
+}
+const stageOk = (r, S) => { const c = stageCheck(r, S); return !c || c.st !== 'no'; };
+
+function evaluate(r, S) {
+  const checks = [], blank = [];
+  const any = ['조건_단계', '조건_소득상한', '조건_가구', '조건_고용보험', '조건_거주개월', '조건_난임시술', '조건_나이', '제외되는경우'].some(k => (r[k] || '').trim());
+  const push = c => c && checks.push(c);
+  push(stageCheck(r, S));
+  // 소득
+  const iv = (r.조건_소득상한 || '').trim();
+  if (!iv) blank.push('소득');
+  else if (iv === '무관') push({ k: '소득', st: 'ok', txt: '소득과 상관없이 받아요' });
+  else if (iv === '기타') push({ k: '소득', st: 'unk', txt: '건강보험료·재산 등 다른 기준을 봐요. 담당 기관에서 확인해요' });
+  else if (isNaN(parseFloat(iv))) blank.push('소득');
+  else {
+    const N = parseFloat(iv);
+    if (!known(S.income)) push({ k: '소득', st: 'unk', txt: `소득 기준은 중위 ${N}% 이하예요. 내 소득 구간을 몰라 확인이 필요해요` });
+    else {
+      const b = +S.income, prev = b === 999 ? 200 : (BANDS[BANDS.indexOf(b) - 1] || 0);
+      if (b <= N) push({ k: '소득', st: 'ok', txt: `소득 기준(중위 ${N}% 이하)에 맞아요` });
+      else if (prev >= N) push({ k: '소득', st: 'no', txt: `소득 기준(중위 ${N}% 이하)을 넘어요` });
+      else push({ k: '소득', st: 'unk', txt: `소득 기준은 중위 ${N}% 이하예요. 내 구간(${bandLabel(b)})에서는 정확한 금액 확인이 필요해요` });
+    }
+  }
+  // 가구
+  const hreq = splitV(r.조건_가구);
+  if (hreq.length) {
+    const hhKnown = Array.isArray(S.hh) && S.hh.length && !S.hh.includes('?');
+    const mine = new Set((hhKnown ? S.hh : []).map(x => HH_TOKEN[x]).filter(Boolean));
+    const ord = +S.order || 0;
+    const st = hreq.map(t => {
+      if (mine.has(t)) return 'ok';
+      if (t === '다자녀') return ord >= 3 ? 'ok' : (ord === 2 || S.twin === 'y' || !ord) ? 'unk' : 'no';
+      if (t === '맞벌이') return S.dual === 'dual' ? 'ok' : (S.dual === 'single' || S.dual === 'none') ? 'no' : 'unk';
+      return hhKnown ? 'no' : 'unk';
+    });
+    const s = st.includes('ok') ? 'ok' : st.includes('unk') ? 'unk' : 'no';
+    push({ k: '가구', st: s, txt: s === 'ok' ? `해당 가구(${hreq.join('·')})예요` : s === 'no' ? `${hreq.join('·')} 가구만 받을 수 있어요` : `${hreq.join('·')} 가구여야 해요. 확인이 필요해요` });
+  }
+  // 고용보험
+  const ev = (r.조건_고용보험 || '').trim();
+  if (!ev) blank.push('고용보험');
+  else if (ev === '무관') push({ k: '고용보험', st: 'ok', txt: '고용보험과 상관없이 받아요' });
+  else {
+    const me = S.empMe, sp = S.empSp === 'none' ? 'n' : S.empSp;
+    const anyY = me === 'y' || sp === 'y', allN = me === 'n' && sp === 'n';
+    if (ev === '필요') push({ k: '고용보험', st: anyY ? 'ok' : allN ? 'no' : 'unk', txt: anyY ? '고용보험 가입(본인 또는 배우자)이 확인돼요' : allN ? '본인 또는 배우자가 고용보험에 가입해 있어야 해요' : '본인 또는 배우자의 고용보험 가입이 필요해요. 확인이 필요해요' });
+    else push({ k: '고용보험', st: anyY ? 'no' : allN ? 'ok' : 'unk', txt: anyY ? '고용보험에 가입하지 않은 분만 받아요' : allN ? '고용보험 미가입 조건에 맞아요' : '고용보험 미가입자만 받아요. 확인이 필요해요' });
+  }
+  // 거주
+  const rv = (r.조건_거주개월 || '').trim();
+  if (rv === '' || isNaN(+rv)) blank.push('거주');
+  else if (+rv === 0) push({ k: '거주', st: 'ok', txt: '거주 기간 조건이 없어요' });
+  else {
+    const N = +rv, area = r.구군 ? '부산' : sidoShort(S.sido);
+    const rng = { lt6: [0, 5], '6to12': [6, 12], gt12: [12, 1e9] }[S.months];
+    const txt = `${area} ${N}개월 이상 거주해야 해요`;
+    if (!rng) push({ k: '거주', st: 'unk', txt: `${txt}. 거주 기간을 몰라 확인이 필요해요` });
+    else if (rng[0] >= N) push({ k: '거주', st: 'ok', txt: `${txt} (조건에 맞아요)` });
+    else if (rng[1] < N) push({ k: '거주', st: 'no', txt });
+    else push({ k: '거주', st: 'unk', txt: `${txt}. 내 거주 기간(${optTxt('months', S.months)})으로는 확인이 필요해요` });
+  }
+  // 난임 시술
+  const itoks = splitV(r.조건_난임시술);
+  if (itoks.length && hasSit(S, 'infert')) {
+    const mine = INF_TOKEN[S.infStage], names = itoks.map(t => INF_LABEL[t] || t).join('·');
+    push(!mine ? { k: '시술', st: 'unk', txt: `${names}이(가) 대상이에요. 내 시술 단계를 몰라 확인이 필요해요` }
+      : itoks.includes(mine) ? { k: '시술', st: 'ok', txt: `내 시술(${INF_LABEL[mine]})이 대상이에요` }
+      : { k: '시술', st: 'no', txt: `${names}만 대상이에요 (내 시술: ${INF_LABEL[mine]})` });
+  }
+  // 나이·혼인 (참고)
+  if ((r.조건_나이 || '').trim()) {
+    const a = known(S.infAge) && hasSit(S, 'infert') ? ` (내 나이 만 ${S.infAge}세)` : '';
+    push({ k: '나이', st: 'info', txt: r.조건_나이.trim() + a });
+  }
+  if (S.marriage === 'de' && /사실혼/.test([r.제외되는경우, r.대상조건, r.대상, r.메모].join(' ')))
+    push({ k: '혼인', st: 'unk', txt: '사실혼은 확인서류가 필요해요' });
+  if (blank.length && any) push({ k: blank.join('·'), st: 'unk', blank: true, txt: `${blank.join('·')} 조건은 아직 확인하지 못했어요` });
+  if (!any) push({ k: '자격 조건', st: 'unk', blank: true, txt: '자격 조건을 아직 확인하지 못했어요. 담당 기관에서 확인해 주세요' });
+  const st = checks.some(c => c.st === 'no') ? 'no' : checks.some(c => c.st === 'unk') ? 'unk' : 'ok';
+  const no = checks.filter(c => c.st === 'no').map(c => c.txt);
+  const unk = checks.filter(c => c.st === 'unk').map(c => c.k);
+  return { st, checks, no, unk, excl: splitV(r.제외되는경우) };
+}
+const cmark = st => ({ ok: '✓', unk: '?', no: '✕', info: 'ⓘ' }[st]);
+
+/* 난임 횟수 힌트 (자료 글에서 읽어요) */
+function limitInfo(r, S) {
+  const t = [r.금액, r.메모, r.제외되는경우, r.조건_나이, r.대상].join(' ');
+  const m = t.match(/(?:최대|출산당|총|연)?\s*(\d+)\s*회/), pm = t.match(/회당\s*(?:최대\s*)?([\d,.]+\s*만?\s*원)/);
+  const N = m ? +m[1] : 0, used = known(S.infCount) ? +S.infCount : null;
+  let hint;
+  if (!N) hint = '횟수 한도는 담당 기관에 확인해요';
+  else if (used == null) hint = `최대 ${N}회 · 지원받은 횟수를 알려 주시면 남은 횟수를 알려 드려요`;
+  else hint = used >= N ? `최대 ${N}회 중 약 ${used}회 받아 한도에 가까워요` : `최대 ${N}회 중 약 ${used}회 받았다면 남은 횟수는 약 ${N - used}회예요`;
+  return { per: pm ? `회당 최대 ${pm[1]}` : '', hint };
+}
+
+/* ---------- 찾기 (프로토타입 run()과 같은 규칙 + 조건 판정) ---------- */
 let CACHE = null;
-function compute(s) {
-  const key = [s.gu, s.birth, s.order].join('|');
+function compute(S) {
+  const key = JSON.stringify(S);
   if (CACHE && CACHE.key === key) return CACHE;
-  const birth = d(s.birth), lifeEnd = addYears(birth, 13), ORDER = +s.order, gu = s.gu;
-  const natBirth = D.national.filter(r => /^출생일/.test(r.적용기준) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER));
-  const locDated = D.local.filter(r => r.구군 === gu && (r.적용출생일_시작 || r.적용출생일_끝) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER));
+  const bd = birthOf(S), hasBirth = !!bd;
+  const birth = bd || new Date(TODAY), lifeEnd = addYears(birth, 13), ORDER = +S.order || 0;
+  const gu = known(S.gu) && S.sido === READY_SIDO ? S.gu : '';
+  const fl = r => stageOk(r, S);
+  const natBirth = hasBirth ? D.national.filter(r => /^출생일/.test(r.적용기준) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER) && fl(r)) : [];
+  const locDated = hasBirth && gu ? D.local.filter(r => r.구군 === gu && (r.적용출생일_시작 || r.적용출생일_끝) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER) && fl(r)) : [];
   const aroundBirth = r => /임신|출산|산모|분만|난임|미숙아|선천성/.test(r.혜택명) && !/크레딧|전기요금/.test(r.혜택명);
   const pregStart = new Date(birth); pregStart.setDate(pregStart.getDate() - 300);
   const pregEnd = new Date(birth); pregEnd.setDate(pregEnd.getDate() + 90);
-  const natPeriod = D.national.filter(r => !/^출생일/.test(r.적용기준) && orderOk(r, ORDER) &&
+  const natPeriod = D.national.filter(r => !/^출생일/.test(r.적용기준) && orderOk(r, ORDER) && fl(r) &&
     (aroundBirth(r) ? overlaps(pregStart, pregEnd, r.적용출생일_시작, r.적용출생일_끝)
                     : overlaps(birth, lifeEnd, r.적용출생일_시작, r.적용출생일_끝)));
   const groups = {};
   natPeriod.forEach(r => (groups[r.혜택ID] ||= []).push(r));
   const g2 = Object.values(groups).map(list => list.slice().sort((a, b) => (a.적용출생일_시작 || '').localeCompare(b.적용출생일_시작 || '')));
-  const locOther = D.local.filter(r => r.구군 === gu && !(r.적용출생일_시작 || r.적용출생일_끝) && orderOk(r, ORDER));
-  const g1 = [...natBirth, ...locDated].map(r => ({ r, dl: deadline(r.신청기한, birth) }));
-  // 타임라인 순서: 열려 있는 것(가까운 순) → 기한을 계산할 수 없는 것 → 기한 지난 것
+  const locOther = gu ? D.local.filter(r => r.구군 === gu && !(r.적용출생일_시작 || r.적용출생일_끝) && orderOk(r, ORDER) && fl(r)) : [];
+  const dls = {};
+  const items = [];
+  [...natBirth, ...locDated].forEach(r => { const dl = deadline(r.신청기한, birth); dls[r._id] = dl; items.push({ kind: 'dated', r, dl }); });
+  g2.forEach(list => items.push({ kind: 'group', r: list[0], list }));
+  locOther.forEach(r => items.push({ kind: 'local', r }));
+  // 난임 묶음
+  let inf = null;
+  if (hasSit(S, 'infert')) {
+    const rows = [...D.national, ...D.local.filter(r => gu && r.구군 === gu)].filter(r => (splitV(r.조건_난임시술).length || /난임/.test(r.혜택명)) &&
+      inRange(TODAY, r.적용출생일_시작, r.적용출생일_끝) && !isPlan(r));
+    inf = rows.map(r => ({ r, ev: evaluate(r, S), lim: limitInfo(r, S) }));
+    // 같은 혜택은 한 장만: 지금 적용되는 기준 중 내 시술에 가장 딱 맞는 것
+    const mineT = INF_TOKEN[S.infStage];
+    const score = x => { const tk = splitV(x.r.조건_난임시술); let sc = x.ev.st === 'no' ? 0 : 10; if (mineT && tk.includes(mineT)) sc += tk.length === 1 ? 5 : 3; else if (!tk.length) sc += 1; else if (!mineT) sc += tk.length; return sc; };
+    const best = {};
+    inf.forEach(x => { const k = nameOf(x.r); if (!best[k] || score(x) > score(best[k]) || (score(x) === score(best[k]) && x.r.구군 && !best[k].r.구군)) best[k] = x; });
+    inf = inf.filter(x => best[nameOf(x.r)] === x);
+  }
+  // 난임 시술 지원 구역에 이미 나온 혜택은 아래 목록에서 빼요(같은 카드가 두 번 나오지 않게)
+  if (inf) { const nm = new Set(inf.map(x => nameOf(x.r))); for (let i = items.length - 1; i >= 0; i--) if (nm.has(nameOf(items[i].r))) items.splice(i, 1); }
+  items.forEach(it => { it.ev = evaluate(it.r, S); });
   const rank = x => !x.dl ? 1 : x.dl.cls === 'over' ? 2 : 0;
-  g1.sort((a, b) => rank(a) - rank(b) || (a.dl && b.dl ? a.dl.end - b.dl.end : 0));
-  const dls = {}; g1.forEach(x => dls[x.r._id] = x.dl);
-  CACHE = { key, birth, gu, ORDER, g1, g2, g3: locOther, dls, born: birth <= TODAY,
-    age13: lifeEnd <= TODAY,
-    total: g1.length + g2.length + locOther.length };
+  const KO = { dated: 0, group: 1, local: 2 };
+  items.sort((a, b) => KO[a.kind] - KO[b.kind] || (a.kind === 'dated' ? rank(a) - rank(b) || (a.dl && b.dl ? a.dl.end - b.dl.end : 0) : 0));
+  const by = { ok: [], unk: [], no: [] }; items.forEach(it => by[it.ev.st].push(it));
+  const nonNo = items.filter(x => x.ev.st !== 'no');
+  CACHE = { key, birth: hasBirth ? birth : null, hasBirth, gu, ORDER, items, by, dls, inf, born: hasBirth && birth <= TODAY,
+    age13: hasBirth && lifeEnd <= TODAY, dated: nonNo.filter(x => x.kind === 'dated'), total: items.length + (inf ? inf.length : 0) };
   return CACHE;
 }
 
 /* ---------- 조각 ---------- */
 const CHEV = '<svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
 const BACK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>';
+const WM = '<span class="wm"><b>‘돈’</b>워리 <b class="bb">B</b>ㅔ이비 해피</span>';
 
+function evNote(ev) {
+  if (ev.st === 'ok') return `<div class="evn ok">✓ 내 조건에 맞아요</div>`;
+  if (ev.st === 'no') return `<div class="evn no">✕ ${esc(ev.no[0])}${ev.no.length > 1 ? ` 외 ${ev.no.length - 1}가지` : ''}</div>`;
+  const ks = [...new Set(ev.unk)].join(' · ');
+  return `<div class="evn unk">? 확인할 것: ${esc(ks)}</div>`;
+}
 function card(r, o = {}) {
-  const plan = isPlan(r);
-  const dl = o.dl;
+  const plan = isPlan(r), dl = o.dl;
   return `<a class="card ${plan ? 'plan' : ''} ${dl && dl.cls === 'over' ? 'past' : ''}" href="#/detail/${r._id}">
     <div class="row"><div style="min-width:0">
       <div class="scope">${esc(scopeOf(r))}${r.버전 ? ` · ${esc(r.버전)}` : ''}</div>
-      <div class="name">${esc(nameOf(r))}</div></div>${o.noChev ? '' : CHEV}</div>
+      <div class="name">${esc(nameOf(r))}</div></div>${dl && !o.noDl ? badge(dl) : ''}${o.noChev ? '' : CHEV}</div>
     <div class="amt">${esc(amountOf(r))}</div>
     ${o.showDeadline && r.신청기한 ? `<div class="meta"><b style="color:var(--ink)">신청기한</b> ${esc(r.신청기한)}</div>` : ''}
+    ${o.ev ? evNote(o.ev) : ''}
     <div class="labs">${plan ? '<span class="lab plan">발표안 · 확정 전</span>' : ''}${trustLabel(r.신뢰도)}</div>
   </a>`;
 }
-
-function timeline(g1, born) {
-  const dated = g1.filter(x => x.dl && x.dl.cls !== 'over'), over = g1.filter(x => x.dl && x.dl.cls === 'over'), none = g1.filter(x => !x.dl);
-  const node = ({ r, dl }) => {
-    const cls = dl.cls === 'over' ? 'over' : dl.cls === 'red' ? 'red' : '';
-    const head = dl.cls === 'over' ? `<span class="dt mute">${dl.date}까지 ${dl.verb}</span>${badge(dl)}`
-      : `<span class="dt">${dl.unborn && !born ? '태어나면 ' : ''}${dl.date}까지 ${dl.verb}</span>${badge(dl)}`;
-    return `<li class="tl-i ${cls}"><div class="tl-d">${head}</div>${card(r, { dl })}</li>`;
-  };
-  const noneNode = none.length ? `<li class="tl-i none"><div class="tl-d"><span class="dt mute">신청기한은 카드에서 확인해요</span></div>
-    <div class="list">${none.map(({ r }) => card(r, { dl: null, showDeadline: true })).join('')}</div></li>` : '';
-  return `<ul class="tl">${dated.map(node).join('')}${noneNode}${over.map(node).join('')}</ul>`;
-}
-
-function group2(list) {
+const nowRow = r => inRange(TODAY, r.적용출생일_시작, r.적용출생일_끝);
+function group2(list, ev) {
   const first = list[0];
+  const cur = list.filter(nowRow), shown = cur.length ? cur : list, rest = cur.length ? list.filter(r => !cur.includes(r)) : [];
   const gname = list.length > 1 ? first.혜택명.replace(/\s*(v\d+.*|\d{4}.*|\(.*\))$/, '') || first.혜택명 : first.혜택명;
-  return `<div class="grp"><div class="gh"><div class="scope">전국 공통${list.length > 1 ? ` · 기간별 ${list.length}개 규칙` : ''}</div><div class="name">${esc(gname)}</div></div>
-    ${list.map(r => `<a class="ver ${isPlan(r) ? 'plan' : ''}" href="#/detail/${r._id}">
+  const verHtml = r => `<a class="ver ${isPlan(r) ? 'plan' : ''}" href="#/detail/${r._id}">
       <div class="vb"><div class="vp">${esc(per(r))}${r.버전 ? ` · ${esc(r.버전)}` : ''}</div>
       <div class="va">${esc(amountOf(r))}</div>
-      ${isPlan(r) ? '<div class="labs" style="margin-top:6px"><span class="lab plan">발표안 · 확정 전</span></div>' : ''}</div>${CHEV}</a>`).join('')}
+      ${isPlan(r) ? '<div class="labs" style="margin-top:6px"><span class="lab plan">발표안 · 확정 전</span></div>' : ''}</div>${CHEV}</a>`;
+  return `<div class="grp"><div class="gh"><div class="scope">전국 공통${rest.length ? ' · 지금 적용되는 기준' : list.length > 1 ? ` · 기간별 ${list.length}개 규칙` : ''}</div><div class="name">${esc(gname)}</div></div>
+    ${shown.map(verHtml).join('')}
+    ${rest.length ? `<details class="oldv"><summary>예전·이후 기준 보기 (${rest.length})</summary>${rest.map(verHtml).join('')}</details>` : ''}
+    ${ev ? evNote(ev) : ''}
     <div class="labs" style="margin:0 0 12px">${trustLabel(first.신뢰도)}</div></div>`;
 }
-
+const itemHtml = it => it.kind === 'group' ? group2(it.list, it.ev) : card(it.r, { dl: it.dl, ev: it.ev });
 function topBar(title, backFn = true) {
   return `<header class="bar">${backFn ? `<button class="back-btn" data-act="back" aria-label="뒤로 가기">${BACK}</button>` : ''}<div class="t">${esc(title)}</div></header>`;
 }
 const empty = (t, s, btn) => `<div class="empty"><b>${t}</b>${s}${btn || ''}</div>`;
-function summaryLine(c) {
-  return `${fmt(c.birth)} ${c.born ? '출생' : '출산 예정'} · ${c.gu} · ${ORD_TXT[c.ORDER]}`;
+const sitTxt = S => Array.isArray(S.sit) && S.sit.length && !S.sit.includes('?') ? S.sit.map(v => optTxt('sit', v)).join(' · ') : '상황 모름';
+function summaryLine(S, c) {
+  const parts = [];
+  if (c.hasBirth) parts.push(`${fmt(c.birth)} ${c.born ? '출생' : '출산 예정'}`);
+  parts.push(S.sido === READY_SIDO && known(S.gu) ? S.gu : known(S.sido) ? sidoShort(S.sido) : '사는 곳 모름');
+  if (c.hasBirth && c.ORDER) parts.push(ORD_TXT[c.ORDER]);
+  if (!c.hasBirth) parts.push(sitTxt(S));
+  return parts.join(' · ');
+}
+
+/* ---------- 설문 ---------- */
+function steps(S) {
+  const s = ['sido']; if (S.sido === READY_SIDO) s.push('gu');
+  s.push('sit');
+  if (hasSit(S, 'infert')) s.push('infStage', 'infAge', 'infCount', 'marriage');
+  if (!sitKnown(S) || ['preg', 'born', 'raising'].some(k => hasSit(S, k))) s.push('birth', 'order', 'twin');
+  s.push('income', 'dual', 'empMe', 'empSp', 'hh', 'months');
+  return s;
+}
+const answered = k => { const v = DRAFT[k]; return Array.isArray(v) ? v.length > 0 : v !== '' && v != null; };
+const SKIPTXT = '<button class="opt unk" data-k="__K__" data-v="?">잘 모르겠어요</button>';
+const unkBtn = k => `<div class="stack" style="margin-top:12px">${SKIPTXT.replace('__K__', k)}</div>`;
+const pressed = (k, v) => String(DRAFT[k]) === String(v);
+function singles(k, big) {
+  return `<div class="stack">${OPT[k].map(([v, t]) => `<button class="opt ${big ? 'big' : ''}" data-k="${k}" data-v="${v}" ${typeof v === 'number' ? 'data-num="1"' : ''} aria-pressed="${pressed(k, v)}"><span>${t}</span><span class="chk"></span></button>`).join('')}</div>${unkBtn(k)}`;
+}
+function multis(k) {
+  const cur = DRAFT[k] || [];
+  return `<div class="stack">${OPT[k].map(([v, t]) => `<button class="opt" data-mk="${k}" data-v="${v}" aria-pressed="${cur.includes(v)}"><span>${t}</span><span class="chk"></span></button>`).join('')}</div>
+    <div class="stack" style="margin-top:12px"><button class="opt unk" data-mk="${k}" data-v="?" aria-pressed="${cur.includes('?')}"><span>잘 모르겠어요</span><span class="chk"></span></button></div>`;
+}
+function incomeBody() {
+  const m4 = MEDIAN_2026[4];
+  const opts = [...BANDS, 999].map(b => {
+    const sub = b === 999 ? '' : `<small>4인 가구 월 약 ${Math.round(m4 * b / 100 / 10000).toLocaleString()}만원 이하</small>`;
+    return `<button class="opt big" data-k="income" data-v="${b}" data-num="1" aria-pressed="${pressed('income', b)}"><span>${b === 999 ? '그 이상 (200% 초과)' : `중위 ${b}% 이하`}${sub}</span><span class="chk"></span></button>`;
+  }).join('');
+  const hn = DRAFT.hhN || 4;
+  return `<div class="stack">${opts}</div>${unkBtn('income')}
+    <details class="helper" ${DRAFT.incM ? 'open' : ''}><summary>우리 집 구간을 모르겠어요 · 계산해 볼게요</summary>
+      <label for="hhn">가구원 수 (나 포함)</label>
+      <select id="hhn">${[1, 2, 3, 4, 5, 6, 7].map(n => `<option value="${n}" ${+hn === n ? 'selected' : ''}>${n === 7 ? '7명 이상' : n + '명'}</option>`).join('')}</select>
+      <label for="incm">한 달 소득 합계 (세전, 만원)</label>
+      <input id="incm" type="number" inputmode="numeric" min="0" max="99999" placeholder="예: 450" value="${esc(String(DRAFT.incM || ''))}">
+      <div class="msg" id="incmsg" role="status">가구원 모두의 세전 월소득을 더해 주세요.</div>
+      <button class="btn sm" id="incok" disabled style="width:100%">이 구간으로 선택</button>
+      <p class="tip"><b>건강보험료로 대략 알 수 있어요.</b> 직장가입자는 건강보험 고지서(또는 The건강보험 앱)의 보험료를 보면 월 보수를 짐작할 수 있어요. 보험료는 월 보수의 약 7%(본인 부담은 그 절반)예요. 실제 신청할 때는 건강보험공단 자격·보험료 조회로 다시 확인해요.</p>
+      <p class="tip">기준: 2026년 기준 중위소득(4인 ${m4.toLocaleString()}원) · <a href="${MEDIAN_SRC}" target="_blank" rel="noopener">보건복지부 고시</a></p>
+    </details>`;
+}
+function medianPct(n, manwon) { return manwon * 10000 / MEDIAN_2026[Math.min(7, Math.max(1, n))] * 100; }
+function bandOf(p) { return BANDS.find(b => p <= b) || 999; }
+
+function questionOf(id) {
+  switch (id) {
+    case 'sido': return { t: '어느 지역에 사세요?', s: '지금은 부산만 자세히 준비했어요. 다른 지역은 곧 열려요.', b: `<div class="grid2">${SIDOS.map(x => x === READY_SIDO
+      ? `<button class="opt" data-k="sido" data-v="${x}" aria-pressed="${pressed('sido', x)}">${x.replace('광역시', '')}<span class="chk"></span></button>`
+      : `<button class="opt off" disabled>${sidoShort(x)}<small>준비 중</small></button>`).join('')}</div>${unkBtn('sido')}` };
+    case 'gu': return { t: '어느 구·군에 사세요?', s: '구마다 받는 지원이 달라요.', b: `<div class="grid2">${GUS.map(g => `<button class="opt" data-k="gu" data-v="${esc(g)}" aria-pressed="${pressed('gu', g)}">${esc(g)}<span class="chk"></span></button>`).join('')}</div>${unkBtn('gu')}` };
+    case 'sit': return { t: '지금 어떤 상황이세요?', s: '해당하는 걸 모두 골라 주세요.', b: multis('sit'), multi: 'sit' };
+    case 'infStage': return { t: '지금 어떤 난임 시술을 하세요?', s: '시술마다 지원 금액과 횟수가 달라요.', b: singles('infStage', true) };
+    case 'infAge': return { t: '여성 나이(만)를 알려 주세요', s: '난임 지원은 나이에 따라 달라져요.', b: `<div class="datebox"><label for="agei">만 나이</label><input id="agei" type="number" inputmode="numeric" min="18" max="60" value="${esc(String(known(DRAFT.infAge) ? DRAFT.infAge : ''))}" placeholder="예: 38"><div class="msg" id="agemsg" role="status">18~60세 사이로 넣어 주세요.</div></div>${unkBtn('infAge')}`, cta: '다음', ctaId: 'agenext' };
+    case 'infCount': return { t: '이번 출산까지 지원받은 시술은 대략 몇 회예요?', s: '남은 지원 횟수를 계산하는 데 써요. 대략이면 돼요.', b: `<div class="grid2">${[0, 1, 2, 3, 4, 5, 6].map(n => `<button class="opt" data-k="infCount" data-v="${n}" aria-pressed="${pressed('infCount', n)}">${n === 0 ? '아직 없어요' : n === 6 ? '6회 이상' : n + '회'}<span class="chk"></span></button>`).join('')}</div>${unkBtn('infCount')}` };
+    case 'marriage': return { t: '법적 혼인 상태인가요?', s: '사실혼은 확인서류가 더 필요한 지원이 있어요.', b: singles('marriage', true) };
+    case 'birth': return { t: sitKnown(DRAFT) && !['born', 'raising'].some(k => hasSit(DRAFT, k)) ? '출산 예정일을 알려 주세요' : '아이 출생일(또는 출산 예정일)을 알려 주세요', s: '아직 태어나기 전이면 출산 예정일을 넣어 주세요.', cta: '다음', ctaId: 'next', b: qDateBody() + unkBtn('birth') };
+    case 'order': return { t: '몇째 아이예요?', s: '몇째인지에 따라 지원 금액이 달라지는 혜택이 있어요.', b: singles('order', true) };
+    case 'twin': return { t: '쌍둥이인가요?', s: '쌍둥이는 아이마다 따로 받는 혜택이 있어요.', b: singles('twin', true) };
+    case 'income': return { t: '가구 소득은 어느 정도예요?', s: '기준중위소득 구간을 골라 주세요. 소득 기준이 있는 혜택을 걸러 줘요.', b: incomeBody() };
+    case 'dual': return { t: '맞벌이세요?', s: '맞벌이 가구를 위한 지원이 따로 있어요.', b: singles('dual', true) };
+    case 'empMe': return { t: '본인은 고용보험에 가입돼 있나요?', s: '출산·육아 휴직급여 같은 혜택을 가려요. 직장가입자면 보통 가입돼 있어요.', b: singles('empMe', true) };
+    case 'empSp': return { t: '배우자는 고용보험에 가입돼 있나요?', s: '', b: singles('empSp', true) };
+    case 'hh': return { t: '해당하는 가구가 있나요?', s: '해당하는 걸 모두 골라 주세요.', b: multis('hh'), multi: 'hh' };
+    case 'months': return { t: '지금 주소에 산 지 얼마나 됐어요?', s: '“OO시에 6개월 이상 거주” 같은 조건을 확인해요.', b: singles('months', true) };
+  }
+  return { t: '', s: '', b: '' };
+}
+function qDateBody() {
+  const years = []; for (let y = 2018; y <= 2027; y++) years.push(y);
+  const cv = /^\d/.test(DRAFT.birth || '') ? DRAFT.birth : '';
+  const cy = cv ? +cv.slice(0, 4) : 0;
+  return `<div class="datebox"><label for="bd">출생일 또는 출산 예정일</label>
+      <input id="bd" type="date" min="${MIN_DATE}" max="${MAX_DATE}" value="${esc(cv)}" aria-describedby="bdmsg">
+      <div class="chips" role="group" aria-label="태어난 해 빠르게 고르기">${years.map(y => `<button class="chip" data-year="${y}" aria-pressed="${cy === y}">${y}</button>`).join('')}</div>
+      <div class="msg" id="bdmsg" role="status">2018년 1월 1일부터 2027년 12월 31일까지 고를 수 있어요.</div></div>`;
+}
+function screenQ(id, edit) {
+  const q = questionOf(id), list = steps(DRAFT), i = Math.max(0, list.indexOf(id));
+  const pct = Math.round((i + 1) / list.length * 100);
+  const bar = edit ? topBar('답 바꾸기')
+    : `<header class="bar">${i > 0 ? `<button class="back-btn" data-act="back" aria-label="이전 질문">${BACK}</button>` : '<span style="width:48px"></span>'}
+      <div class="pbar" role="progressbar" aria-valuemin="0" aria-valuemax="${list.length}" aria-valuenow="${i + 1}" aria-label="${list.length}개 질문 중 ${i + 1}번째"><span style="width:${pct}%"></span></div><span class="pcnt">${i + 1}/${list.length}</span></header>`;
+  const hero = !edit && i === 0 ? `<div class="hero"><span class="wm big"><b>‘돈’</b>워리 <b class="bb">B</b>ㅔ이비 해피</span><span class="tag">민간 서비스 · 정부와 무관</span></div>` : '';
+  const cta = q.multi ? `<div class="cta"><button class="btn" id="mnext" data-multi="${q.multi}" disabled>${edit ? '저장하기' : '다음'}</button></div>`
+    : q.cta ? `<div class="cta"><button class="btn" id="${q.ctaId}" disabled>${edit ? '저장하기' : q.cta}</button></div>` : '';
+  return `<section class="screen">${bar}<div class="pad">${hero}<h1 class="q" tabindex="-1">${q.t}</h1>${q.s ? `<p class="qs">${q.s}</p>` : ''}${q.b}<div class="spacer"></div></div>${cta}</section>`;
 }
 
 /* ---------- 화면 ---------- */
+const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
+  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', income: '가구 소득(기준중위소득)', dual: '맞벌이', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '해당 가구', months: '지금 주소에 산 기간' };
+function ansText(k) {
+  const v = DRAFT[k];
+  if (Array.isArray(v) ? !v.length : (v === '' || v == null)) return '아직 답하지 않았어요';
+  if (v === '?' || (Array.isArray(v) && v.includes('?'))) return '잘 모르겠어요';
+  switch (k) {
+    case 'sit': case 'hh': return v.map(x => optTxt(k, x)).join(' · ');
+    case 'infAge': return `만 ${v}세`;
+    case 'infCount': return +v === 0 ? '아직 없어요' : +v >= 6 ? '6회 이상' : `${v}회`;
+    case 'birth': return `${fmt(d(v))}${d(v) > TODAY ? ' (출산 예정)' : ''}`;
+    case 'order': return ORD_TXT[v];
+    case 'income': return bandLabel(v) + (DRAFT.incM ? ` · 가구원 ${DRAFT.hhN || 4}명, 월 ${DRAFT.incM}만원` : '');
+    case 'sido': case 'gu': return v;
+    default: return optTxt(k, v);
+  }
+}
+
+function sectionHtml(id, title, lead, list, open) {
+  if (!list.length) return '';
+  const first = list.slice(0, 8), more = list.slice(8);
+  const body = `<div class="list">${first.map(itemHtml).join('')}</div>${more.length ? `<div id="more-${id}" hidden class="list" style="margin-top:10px">${more.map(itemHtml).join('')}</div>
+    <button class="btn ghost" style="margin-top:12px" data-act="more" data-target="more-${id}">나머지 ${more.length}개 더 보기</button>` : ''}`;
+  if (open === false) return `<div class="sec" id="${id}"><details class="fold"><summary><h2>${title}<span class="cnt">${list.length}</span></h2></summary><p class="lead">${lead}</p>${body}</details></div>`;
+  return `<div class="sec" id="${id}"><h2>${title}<span class="cnt">${list.length}</span></h2><p class="lead">${lead}</p>${body}</div>`;
+}
+function infSection(c) {
+  if (!c.inf) return '';
+  const types = ['진단', '인공수정', '체외수정_신선', '체외수정_동결', '난자채취'];
+  const mine = INF_TOKEN[STATE.infStage];
+  const one = ({ r, ev, lim }) => `<a class="card" href="#/detail/${r._id}"><div class="row"><div style="min-width:0"><div class="scope">${esc(scopeOf(r))}${r.버전 ? ` · ${esc(r.버전.replace(/^시술별-/, ''))}` : ''}</div><div class="name">${esc(nameOf(r))}</div></div>${CHEV}</div>
+      <div class="amt" style="font-size:16px">${esc(amountOf(r))}</div>
+      <div class="meta">${lim.per ? `<b style="color:var(--ink)">${esc(lim.per)}</b> · ` : ''}${esc(lim.hint)}</div>${evNote(ev)}</a>`;
+  const grp = (label, rows, mark) => `<div class="infg ${mark ? 'mine' : ''}"><h3>${esc(label)}${mark ? '<span class="lab g">내 시술</span>' : ''}</h3>${rows.length ? `<div class="list">${rows.map(one).join('')}</div>` : '<p class="meta">이 시술에 해당하는 지원을 아직 찾지 못했어요. 담당 기관에 확인해 주세요.</p>'}</div>`;
+  const tokOf = x => { const tk = splitV(x.r.조건_난임시술); return tk.includes(mine) ? mine : types.find(t => tk.includes(t)) || ''; };
+  const any = c.inf.some(x => tokOf(x));
+  const body = any ? types.map(t => [t, c.inf.filter(x => tokOf(x) === t)]).filter(([t, rows]) => rows.length || mine === t)
+      .sort((a, b) => (mine === b[0]) - (mine === a[0])).map(([t, rows]) => grp(INF_LABEL[t], rows, mine === t)).join('')
+      + (c.inf.some(x => !tokOf(x)) ? grp('시술 종류가 정해져 있지 않은 지원', c.inf.filter(x => !tokOf(x)), false) : '')
+    : grp('난임 지원 (시술별 기준은 확인 중이에요)', c.inf, false);
+  return `<div class="sec" id="s-inf"><h2>난임 시술 지원<span class="cnt">${c.inf.length}</span></h2>
+    <p class="lead">시술 종류별로 모았어요. 횟수는 자료에 적힌 한도로 계산한 대략의 값이라 꼭 확인해 주세요.</p>${body}</div>`;
+}
+
 function screenResults() {
-  const c = compute(STATE);
-  const open = c.g1.filter(x => x.dl && x.dl.cls !== 'over').sort((a, b) => a.dl.end - b.dl.end);
+  const S = STATE, c = compute(S);
+  const open = c.dated.filter(x => x.dl && x.dl.cls !== 'over').sort((a, b) => a.dl.end - b.dl.end);
   const nx = open[0];
   const nextHtml = nx ? `<a class="next ${nx.dl.cls === 'red' ? 'red' : ''}" href="#/deadline"><span class="tx"><b>${c.born ? '가장 가까운 마감' : '태어나면 가장 먼저 챙길 것'}</b>${esc(nameOf(nx.r))} · ${nx.dl.date}까지</span>${c.born ? badge(nx.dl) : ''}${CHEV}</a>` : '';
-  const g3show = c.g3.slice(0, 5), g3more = c.g3.slice(5);
   const notices = [];
-  if (!c.born) notices.push('아직 태어나기 전이라 <b>출산 예정일</b> 기준으로 계산했어요. 실제 출생일이 정해지면 날짜를 바꿔 주세요.');
+  if (c.hasBirth && !c.born) notices.push('아직 태어나기 전이라 <b>출산 예정일</b> 기준으로 계산했어요. 실제 출생일이 정해지면 날짜를 바꿔 주세요.');
   if (c.age13) notices.push('아이가 12세를 넘었어요. 이 서비스는 0~12세 혜택을 기준으로 해서 받을 수 있는 혜택이 많지 않아요.');
-  return `<section class="screen"><div class="brand"><i></i><span class="wm"><b>‘돈’</b>워리 <b class="bb">B</b>ㅔ이비 해피</span><span class="priv">민간 서비스 · 정부와 무관</span></div>
+  if (S.twin === 'y') notices.push('쌍둥이는 아이 수만큼 받는 혜택이 있어요. 금액은 아이 한 명 기준으로 적혀 있을 수 있어요.');
+  if (S.sido !== READY_SIDO || !known(S.gu)) notices.push('구·군을 알 수 없어서 <b>전국 공통 혜택</b>만 보여 드려요. 내 정보에서 사는 곳을 알려 주세요.');
+  const miss = steps(DRAFT).filter(k => !answered(k));
+  const missHtml = miss.length ? `<a class="notice act" href="#/edit/${miss[0]}">아직 답하지 않은 질문이 ${miss.length}개 있어요. 답하면 더 정확해져요 ›</a>` : '';
+  const { ok, unk, no } = c.by;
+  const ic = st => c.inf ? c.inf.filter(x => x.ev.st === st).length : 0;
+  const nOk = ok.length + ic('ok'), nUnk = unk.length + ic('unk'), nNo = no.length + ic('no');
+  return `<section class="screen"><div class="brand"><i></i>${WM}<span class="priv">민간 서비스 · 정부와 무관</span></div>
     <div class="summary">
-      <div class="who"><span>${esc(summaryLine(c))}</span><a href="#/me" aria-label="내 정보 바꾸기">바꾸기</a></div>
-      ${c.total ? `<div class="big">혜택 <b>${c.total}</b>가지를<br>찾았어요</div>` : '<div class="big">찾은 혜택이 없어요</div>'}
+      <div class="who"><span>${esc(summaryLine(S, c))}</span><a href="#/me" aria-label="내 정보 바꾸기">바꾸기</a></div>
+      ${c.total ? (nOk ? `<div class="big">바로 받을 수 있는<br>혜택 <b>${nOk}</b>가지</div>` : `<div class="big">확인해 볼<br>혜택 <b>${nUnk}</b>가지</div>`) : '<div class="big">찾은 혜택이 없어요</div>'}
       <div class="pills">
-        <button class="pill" data-scroll="s1">${c.born ? '출생일 기준' : '태어나면'} <b>${c.g1.length}</b></button>
-        <button class="pill" data-scroll="s2">자라면서 받는 것 <b>${c.g2.length}</b></button>
-        <button class="pill" data-scroll="s3">조건 맞으면 <b>${c.g3.length}</b></button>
+        <button class="pill g" data-scroll="s-ok">받을 수 있어요 <b>${nOk}</b></button>
+        <button class="pill u" data-scroll="s-unk">확인이 필요해요 <b>${nUnk}</b></button>
+        <button class="pill n" data-scroll="s-no">해당 안 될 수 있어요 <b>${nNo}</b></button>
       </div>
-      ${nextHtml}
+      ${nextAppSummary()}${nextHtml}
     </div>
-    ${notices.map(n => `<div class="notice">${n}</div>`).join('')}
-    <div class="sec" id="s1"><h2>${c.born ? '이 출생일에 해당하는 혜택' : '태어나면 받을 수 있는 혜택'}<span class="cnt">${c.g1.length}</span></h2>
-      <p class="lead">${c.born ? '출생일 기준으로 받을 수 있는지와 금액이 정해져요. 신청기한 순으로 모았어요.' : '출산 예정일 기준이에요. 태어난 날부터 신청기한이 시작돼요.'}</p>
-      ${c.g1.length ? timeline(c.g1, c.born) : empty('해당하는 혜택이 없어요', '이 출생일에 딱 맞는 혜택이 없을 수 있어요. 아래 혜택도 확인해 보세요.')}</div>
-    <div class="sec" id="s2"><h2>아이가 자라는 동안 받는 국가 혜택<span class="cnt">${c.g2.length}</span></h2>
-      <p class="lead">받는 달·쓰는 해에 따라 금액이 바뀌어요. 이 아이가 0~12세인 동안 겹치는 규칙만 모았어요.</p>
-      ${c.g2.length ? c.g2.map(group2).join('') : empty('해당하는 혜택이 없어요', '이 나이에 겹치는 국가 혜택 규칙이 없어요.')}</div>
-    <div class="sec" id="s3"><h2>${esc(c.gu)} · 조건이 맞으면<span class="cnt">${c.g3.length}</span></h2>
-      <p class="lead">출생일과 상관없이 소득·가구 조건 등을 보는 혜택이에요. 눌러서 누가 받을 수 있는지 확인해 주세요.</p>
-      ${c.g3.length ? `<div class="list">${g3show.map(r => card(r)).join('')}</div>
-        ${g3more.length ? `<div id="more" hidden class="list" style="margin-top:10px">${g3more.map(r => card(r)).join('')}</div>
-        <button class="btn ghost" style="margin-top:12px" data-act="more">나머지 ${g3more.length}개 더 보기</button>` : ''}`
-        : empty('해당하는 혜택이 없어요', `${esc(c.gu)}에서 따로 찾은 혜택이 없어요.`)}</div>
+    ${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
+    ${infSection(c)}
+    ${sectionHtml('s-ok', '받을 수 있어요', '내가 답한 조건으로 볼 때 모두 맞아요. 신청 전에 담당 기관에서 한 번 더 확인해 주세요.', ok)}
+    ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
+    ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
+    ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
   </section>`;
 }
 
 function screenDeadline() {
-  const c = compute(STATE);
-  const open = c.g1.filter(x => x.dl && x.dl.cls !== 'over').sort((a, b) => a.dl.end - b.dl.end);
-  const nodl = c.g1.filter(x => !x.dl).length, over = c.g1.filter(x => x.dl && x.dl.cls === 'over').length;
+  const S = STATE, c = compute(S);
+  const all = c.dated.filter(x => x.dl && x.dl.cls !== 'over').sort((a, b) => a.dl.end - b.dl.end);
+  const open = all.filter(x => !appOf(x.r)), doneN = all.length - open.length;
+  const nodl = c.dated.filter(x => !x.dl).length, over = c.dated.filter(x => x.dl && x.dl.cls === 'over').length;
+  const emph = dl => dl.unborn ? '' : dl.left <= 1 ? 'dd1' : dl.left <= 3 ? 'dd3' : dl.left <= 7 ? 'dd7' : '';
   return `<section class="screen"><div class="brand"><i></i>마감</div>
     <div class="pad"><h1 class="q" tabindex="-1" style="font-size:24px">${c.born ? '놓치면 안 되는 신청 마감' : '태어나면 챙길 신청 마감'}</h1>
-    <p class="qs">${esc(summaryLine(c))}${c.born ? '' : ' · 출산 예정일 기준'}</p>
-    ${open.length ? `<div class="list">${open.map(({ r, dl }) => `<a class="card ${dl.cls === 'red' ? '' : ''}" href="#/detail/${r._id}">
+    <p class="qs">${esc(summaryLine(S, c))}${c.born || !c.hasBirth ? '' : ' · 출산 예정일 기준'}</p>
+    ${doneN ? `<a class="notice act" href="#/apps" style="margin:0 0 12px">이미 신청한 ${doneN}건은 목록에서 뺐어요. 내 신청에서 결과·지급 일정을 볼 수 있어요 ›</a>` : ''}
+    ${open.length ? `<p class="about" style="margin:0 0 12px">알림은 준비 중, 지금은 앱 안에서만 보여요. 아래 “알림 받기”를 켜 두면 이 목록에서 표시돼요.</p>
+    <div class="list">${open.map(({ r, dl, ev }) => { const k = aid(r), on = !!NOTI[k]; return `<div class="card dlc ${emph(dl)} ${on ? 'noti' : ''}">
+        <a class="dlc-l" href="#/detail/${r._id}">
         <div class="row"><div class="scope">${esc(scopeOf(r))}</div>${badge(dl)}</div>
         <div class="name">${esc(nameOf(r))}</div>
+        ${!dl.unborn && dl.left <= 7 ? `<div class="dl-warn">${dl.left === 0 ? '오늘이 마지막 날이에요' : dl.left === 1 ? '내일이 마지막 날이에요' : `${dl.left}일 남았어요`}</div>` : ''}
         <div class="amt" style="font-size:22px;-webkit-line-clamp:2">${esc(dl.date)}<span style="font-size:15px;font-weight:600;color:var(--sub)"> 까지 ${dl.verb}</span></div>
-        <div class="meta">${esc(amountOf(r))}</div></a>`).join('')}</div>`
-      : empty('지금 열려 있는 마감이 없어요', c.g1.length ? '출생일 기준 혜택의 신청기한이 모두 지났거나 날짜를 계산할 수 없어요.' : '이 출생일에 해당하는 출생일 기준 혜택이 없어요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}
+        <div class="meta">${esc(amountOf(r))}</div>${evNote(ev)}</a>
+        <button class="notibtn" data-act="notify" data-id="${esc(k)}" aria-pressed="${on}"><span class="sw"></span>알림 받기${on ? ' · 켜짐(앱 안에서만)' : ''}</button></div>`; }).join('')}</div>`
+      : empty('지금 열려 있는 마감이 없어요', doneN ? '열려 있는 마감을 모두 신청했어요.' : c.hasBirth ? (c.dated.length ? '출생일 기준 혜택의 신청기한이 모두 지났거나 날짜를 계산할 수 없어요.' : '이 출생일에 해당하는 출생일 기준 혜택이 없어요.') : '출생일·출산 예정일을 알려 주시면 신청 마감을 계산해 드려요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}
     ${(nodl || over) ? `<p class="about" style="margin-top:18px">${over ? `기한이 지났을 수 있는 혜택 ${over}개` : ''}${over && nodl ? ', ' : ''}${nodl ? `기한을 날짜로 계산할 수 없는 혜택 ${nodl}개` : ''}는 이 목록에서 뺐어요. 결과 화면의 카드에서 확인해 주세요.</p>` : ''}
-    <p class="about" style="margin-top:12px">기한은 ${c.born ? '출생일' : '출산 예정일'}을 기준으로 계산한 날짜예요. 정확한 날짜는 신청 전에 담당 기관에서 확인해 주세요.</p></div></section>`;
+    <p class="about" style="margin-top:12px">기한은 ${c.born ? '출생일' : '출산 예정일'}을 기준으로 계산한 날짜예요. 해당 안 될 수 있는 혜택은 뺐어요. 정확한 날짜는 신청 전에 담당 기관에서 확인해 주세요.</p></div></section>`;
 }
 
 function screenMe() {
-  const s = STATE;
+  const rows = steps(DRAFT).map(k => {
+    const t = ansText(k), un = t.startsWith('아직'), dk = t === '잘 모르겠어요';
+    return `<a class="setrow" href="#/edit/${k}"><span class="vb"><span class="k">${QLABEL[k]}</span><br><span class="v ${un || dk ? 'dim' : ''}">${esc(t)}</span></span><span class="ed">${un ? '답하기' : '바꾸기'}</span></a>`;
+  }).join('');
   return `<section class="screen"><div class="brand"><i></i>내 정보</div>
-    <div class="pad"><h1 class="q" tabindex="-1" style="font-size:24px">우리 아이 정보</h1>
-    <p class="qs">바꾸면 결과가 바로 다시 계산돼요. 이 기기에만 저장돼요.</p>
-    <a class="setrow" href="#/edit/gu"><span class="vb"><span class="k">사는 곳</span><br><span class="v">${esc(s.gu)}</span></span><span class="ed">바꾸기</span></a>
-    <a class="setrow" href="#/edit/date"><span class="vb"><span class="k">${d(s.birth) > TODAY ? '출산 예정일' : '아이 출생일'}</span><br><span class="v">${fmt(d(s.birth))}</span></span><span class="ed">바꾸기</span></a>
-    <a class="setrow" href="#/edit/order"><span class="vb"><span class="k">몇째</span><br><span class="v">${ORD_TXT[s.order]}</span></span><span class="ed">바꾸기</span></a>
+    <div class="pad"><h1 class="q" tabindex="-1" style="font-size:24px">내가 답한 조건</h1>
+    <p class="qs">하나씩 바꿀 수 있어요. 바꾸면 결과가 바로 다시 계산돼요. 이 기기에만 저장돼요.</p>
+    ${rows}
     <div class="setrow dis" aria-disabled="true"><span class="vb"><span class="k">아이 추가</span><br><span class="v">다른 아이도 함께 보기</span></span><span class="ed">준비 중</span></div>
     <h2 style="font-size:18px;margin:26px 4px 10px">데이터 안내</h2>
     <div class="priv-box"><b>민간 서비스예요.</b> 돈워리 베이비해피는 정부·지자체와 관련이 없어요.</div>
     <div class="about">
       <p><b>출처·확인일</b> 금액·조건은 각 기관 공식 페이지와 조례를 바탕으로 정리했고, 모든 카드에 확인일과 출처 링크를 붙였어요.</p>
+      <p><b>조건 비교</b> 내가 답한 조건과 혜택의 자격 조건을 비교해 “받을 수 있어요 / 확인이 필요해요 / 해당 안 될 수 있어요”로 나눠요. 자격 조건을 아직 정리하지 못한 혜택은 “확인이 필요해요”에 둬요.</p>
+      <p><b>소득 구간</b> 2026년 기준 중위소득(<a href="${MEDIAN_SRC}" target="_blank" rel="noopener">보건복지부 고시</a>)으로 계산해요.</p>
       <p><b>신청 전 확인</b> 소득·거주·신청기한은 바뀔 수 있어요. 신청하기 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p>
       <p><b>기준일</b> 2026-12-02 기준. 전국 공통 ${D.national.length}개 규칙, 부산 16개 구·군 ${D.local.length}개 항목을 담았어요.</p>
       <p><b>2027 개편안</b> 점선 카드는 발표된 안이에요. 확정되기 전이라 달라질 수 있어요.</p>
@@ -248,48 +591,17 @@ function screenMe() {
     <button class="linkbtn" style="margin-top:12px" data-act="reset">처음부터 다시 입력하기</button></div></section>`;
 }
 
-/* 온보딩 · 편집 */
-function qGu(edit) {
-  return `<h1 class="q" tabindex="-1">${edit ? '사는 곳을 골라 주세요' : '어느 구·군에 사세요?'}</h1>
-    <p class="qs">부산 16개 구·군 시범판이에요. 구마다 받는 지원이 달라요.</p>
-    <div class="grid2">${GUS.map(g => `<button class="opt" data-gu="${esc(g)}" aria-pressed="${DRAFT.gu === g}">${esc(g)}<span class="chk"></span></button>`).join('')}</div><div class="spacer"></div>`;
+function applyRow(r) {
+  const ap = appOf(r), id = esc(aid(r));
+  if (ap) return `<a class="applied-note" href="#/apps"><b>✓ ${fmt(d(ap.appliedAt))} 신청함</b> · ${esc(astatTxt(ap.status))} <span>내 신청에서 일정 보기 ›</span></a>`;
+  return `<div class="apply-row"><button class="btn sm" data-act="apply" data-id="${id}">신청했어요</button><button class="btn sm ghost" data-act="notyet" data-id="${id}">아직 안 했어요</button></div>`;
 }
-function qDate() {
-  const years = []; for (let y = 2018; y <= 2027; y++) years.push(y);
-  const cy = DRAFT.birth ? +DRAFT.birth.slice(0, 4) : 0;
-  return `<h1 class="q" tabindex="-1">아이 출생일을<br>알려 주세요</h1>
-    <p class="qs">아직 태어나기 전이면 <b>출산 예정일</b>을 넣어 주세요.</p>
-    <div class="datebox"><label for="bd">출생일 또는 출산 예정일</label>
-      <input id="bd" type="date" min="${MIN_DATE}" max="${MAX_DATE}" value="${esc(DRAFT.birth)}" aria-describedby="bdmsg">
-      <div class="chips" role="group" aria-label="태어난 해 빠르게 고르기">${years.map(y => `<button class="chip" data-year="${y}" aria-pressed="${cy === y}">${y}</button>`).join('')}</div>
-      <div class="msg" id="bdmsg" role="status">2018년 1월 1일부터 2027년 12월 31일까지 고를 수 있어요.</div></div>`;
-}
-function qOrder() {
-  const o = [[1, '첫째', '첫 아이예요'], [2, '둘째', '위에 형·누나가 있어요'], [3, '셋째 이상', '위에 두 명 이상 있어요']];
-  return `<h1 class="q" tabindex="-1">몇째 아이예요?</h1>
-    <p class="qs">몇째인지에 따라 지원 금액이 달라지는 혜택이 있어요.</p>
-    <div class="stack">${o.map(([v, t, s]) => `<button class="opt big" data-ord="${v}" aria-pressed="${+DRAFT.order === v}"><span>${t}<small>${s}</small></span><span class="chk"></span></button>`).join('')}</div>`;
-}
-function screenStart(step) {
-  const dots = `<div class="dots" role="img" aria-label="3단계 중 ${step}단계">${[1, 2, 3].map(i => `<span class="${i === step ? 'on' : i < step ? 'done' : ''}"></span>`).join('')}</div>`;
-  const bar = `<header class="bar">${step > 1 ? `<button class="back-btn" data-act="back" aria-label="이전 질문">${BACK}</button>` : '<span style="width:48px"></span>'}${dots}</header>`;
-  const hero = step === 1 ? `<div class="hero"><span class="wm big"><b>‘돈’</b>워리 <b class="bb">B</b>ㅔ이비 해피</span><span class="tag">민간 서비스 · 정부와 무관</span></div>` : '';
-  const body = step === 1 ? qGu(false) : step === 2 ? qDate() : qOrder();
-  const cta = step === 2 ? `<div class="cta"><button class="btn" id="next" disabled>다음</button></div>` : '';
-  return `<section class="screen">${bar}<div class="pad">${hero}${body}</div>${cta}</section>`;
-}
-function screenEdit(which) {
-  const t = { gu: '사는 곳 바꾸기', date: '출생일 바꾸기', order: '몇째 바꾸기' }[which];
-  const body = which === 'gu' ? qGu(true) : which === 'date' ? qDate() : qOrder();
-  const cta = which === 'date' ? `<div class="cta"><button class="btn" id="next" disabled>저장하기</button></div>` : '';
-  return `<section class="screen">${topBar(t)}<div class="pad">${body}</div>${cta}</section>`;
-}
-
 function screenDetail(id) {
   const r = BY[id];
   if (!r) return `<section class="screen">${topBar('혜택 상세')}<div class="pad">${empty('혜택을 찾을 수 없어요', '목록으로 돌아가 다시 골라 주세요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}</div></section>`;
   const c = STATE ? compute(STATE) : null;
   const dl = c ? c.dls[id] : null;
+  const ev = STATE ? evaluate(r, STATE) : null;
   const plan = isPlan(r);
   const src = srcUrl(r.출처URL);
   const ti = trustInfo(r.신뢰도);
@@ -298,31 +610,412 @@ function screenDetail(id) {
   const memo = (r.메모 || '').trim();
   const prep = memo.split(/(?<=[.。])\s+/).filter(x => /(준비물|구비서류|구비\s*[:：]\s*\S|지참|신분증|통장 ?사본)/.test(x)).join(' ');
   let dlHtml = '';
-  if (dl) {
+  if (dl && c.hasBirth) {
     const pre = dl.unborn ? '태어나면 ' : '';
     dlHtml = `<div class="dlbox">${badge(dl)}<span>${dl.cls === 'over' ? `${dl.date}까지였어요 · ${esc(dl.txt)}` : `${pre}${dl.date}까지 ${dl.verb}`}</span></div>
       <p class="sm" style="margin-top:6px">${dl.unborn ? '출산 예정일' : '출생일'} ${esc(fmt(c.birth))} 기준으로 계산했어요.</p>`;
   }
+  const cmp = ev ? `<div class="dsec cmp ${ev.st}"><h3>내 조건과 비교</h3>
+      <div class="cmp-head ${ev.st}">${ev.st === 'ok' ? '✓' : ev.st === 'no' ? '✕' : '?'} ${STATUS[ev.st]}</div>
+      <ul class="cmp-l">${ev.checks.map(k => `<li class="${k.st}"><span class="m">${cmark(k.st)}</span><span><b>${esc(k.k)}</b> ${esc(k.txt)}</span></li>`).join('')}</ul>
+      ${ev.excl.length ? `<h3 style="margin-top:12px">이런 경우는 받지 못하거나 덜 받아요</h3><ul class="excl">${ev.excl.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="sm" style="margin-top:8px">내 답: <a href="#/me">내 정보</a>에서 바꿀 수 있어요.</p></div>` : '';
+  const sib = [...D.national, ...D.local].filter(x => x !== r && x.혜택명 === r.혜택명 && (x.구군 || '') === (r.구군 || ''));
+  const oldHtml = sib.length ? `<details class="oldv"><summary>예전 기준 보기 (${sib.length})</summary>${sib.map(x => `<a href="#/detail/${x._id}"><b>${nowRow(x) ? '지금도 적용돼요' : (x.적용출생일_끝 && d(x.적용출생일_끝) < TODAY ? '지난 기준' : '앞으로 적용될 기준')}</b>${esc(x.버전 || '기본')} · ${esc(amountOf(x))}</a>`).join('')}</details>` : '';
+  const oldNote = !nowRow(r) && r.적용출생일_끝 && d(r.적용출생일_끝) < TODAY ? '<div class="notice" style="margin:10px 16px 0">이 기준은 지금은 쓰지 않는 <b>예전 기준</b>이에요.</div>' : '';
   return `<section class="screen">${topBar(nameOf(r))}
-    <div class="d-head"><div class="d-scope"><span class="sc">${esc(scopeOf(r))}</span>${r.버전 ? `<span>${esc(r.버전)}</span>` : ''}${plan ? '<span class="lab plan">발표안 · 확정 전</span>' : ''}</div>
+    ${oldNote}<div class="d-head"><div class="d-scope"><span class="sc">${esc(scopeOf(r))}</span>${r.버전 ? `<span>${esc(r.버전)}</span>` : ''}${plan ? '<span class="lab plan">발표안 · 확정 전</span>' : ''}</div>
       <h1 class="d-name" tabindex="-1">${esc(nameOf(r))}</h1></div>
     <div class="d-amt ${plan ? 'plan' : ''}"><div class="k">받을 수 있는 금액</div><div class="v ${amt.length > 40 ? 'long' : ''}">${esc(amt)}</div>
       ${plan ? '<p class="sm" style="margin-top:8px;font-size:14px;color:var(--sub)">발표된 안이에요. 확정되기 전이라 달라질 수 있어요.</p>' : ''}</div>
+    ${cmp}
     <div class="dsec"><h3>누가 받나요?</h3>${who.length ? who.map(x => `<p>${esc(x)}</p>`).join('') : '<p>대상은 담당 기관에 확인해 주세요.</p>'}</div>
     <div class="dsec"><h3>신청기한</h3><p>${esc(r.신청기한 || '정해진 기한이 따로 적혀 있지 않아요. 담당 기관에 확인해 주세요.')}</p>${dlHtml}</div>
     <div class="dsec"><h3>신청처</h3><p>${esc(r.신청처 || '담당 기관')}</p></div>
     ${prep ? `<div class="dsec"><h3>준비물</h3><p>${esc(prep)}</p></div>` : ''}
     ${memo ? `<div class="dsec memo"><h3>참고</h3><p>${esc(memo)}</p></div>` : ''}
+    ${oldHtml}
     <div class="trustbox"><div>${trustLabel(r.신뢰도)} <span>${esc((r.확인일 || '').replace(/-/g, '.'))} 확인</span></div>
       <div style="margin-top:6px">${esc(ti.why)}</div>
       ${src ? `<a class="src" href="${esc(src.url)}" target="_blank" rel="noopener">출처 보기 · ${esc(src.host)} ›</a>` : ''}
       <div style="margin-top:4px">돈워리 베이비해피는 민간 서비스예요. 신청 전에 꼭 담당 기관에서 확인해 주세요.</div></div>
     <div class="spacer"></div>
-    <div class="dcta">${src ? `<a class="btn" href="${esc(src.url)}" target="_blank" rel="noopener">신청하러 가기</a>
+    <div class="dcta">${applyRow(r)}${src ? `<a class="btn" href="${esc(src.url)}" target="_blank" rel="noopener">신청하러 가기</a>
       <div class="btn-note">출처·신청 안내 페이지(${esc(src.host)})가 새 탭에서 열려요</div>`
       : `<button class="btn" disabled>안내 페이지 주소가 없어요</button><div class="btn-note">${esc(r.신청처 || '담당 기관')}에 직접 문의해 주세요</div>`}</div>
   </section>`;
 }
+
+/* ---------- 내 신청 (신청 기록 · 일정 계산) ---------- */
+const AKEY = 'aihyetaek.apps.v1', NKEY = 'aihyetaek.notify.v1';
+const aid = r => [r.혜택ID || '', r.구군 || '', r.혜택명, r.버전 || '', r.적용출생일_시작 || ''].join('|');
+const RID = {}; [...D.national, ...D.local].forEach(r => RID[aid(r)] = r);
+const jload = (k, def) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? def : v; } catch (e) { return def; } };
+let APPS = jload(AKEY, []); if (!Array.isArray(APPS)) APPS = [];
+// v5: 새 칸(청구일·첫 입금일·customPeriod)을 옛 기록에도 안전하게 채워요
+APPS = APPS.filter(x => x && typeof x === 'object' && x.id && /^\d{4}-\d{2}-\d{2}$/.test(x.appliedAt || '')).map(x => {
+  const cp = {}; if (x.customPeriod && typeof x.customPeriod === 'object') ['result', 'first', 'cycle', 'end'].forEach(k => { const c = x.customPeriod[k]; if (c && +c.n > 0 && ['일', '주', '개월', '영업일'].includes(c.unit)) cp[k] = { n: Math.min(999, Math.floor(+c.n)), unit: c.unit }; });
+  const ok = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(new Date(v + 'T00:00:00')) ? v : '';
+  return Object.assign(x, { claimDate: ok(x.claimDate), resultDate: ok(x.resultDate), firstPayDate: ok(x.firstPayDate), customPeriod: cp, payments: Array.isArray(x.payments) ? x.payments : [] });
+});
+let NOTI = jload(NKEY, {}); if (!NOTI || typeof NOTI !== 'object') NOTI = {};
+const saveApps = () => { try { localStorage.setItem(AKEY, JSON.stringify(APPS)); } catch (e) {} };
+const saveNoti = () => { try { localStorage.setItem(NKEY, JSON.stringify(NOTI)); } catch (e) {} };
+const appOf = r => APPS.find(a => a.id === aid(r));
+const ASTAT = [['applied', '신청함'], ['waiting', '결과 기다리는 중'], ['selected', '선정됐어요'], ['paying', '지급 중'], ['done', '끝났어요'], ['rejected', '안 됐어요']];
+const astatTxt = k => (ASTAT.find(x => x[0] === k) || [0, '신청함'])[1];
+const ASK = '기관 안내를 확인해요';
+const fld = (r, k) => (r[k] || '').replace(/\s*\[확인[^\]]*\]/g, '').trim();
+const flag = (r, k) => /\[확인/.test(r[k] || '') ? ' <span class="lab n">확인 필요</span>' : '';
+
+function addDays(dt, n) { const x = new Date(dt); x.setDate(x.getDate() + n); return x; }
+function addMonths(dt, n, day) { // 달만 옮기고 날짜는 그 달 말일을 넘지 않게
+  const y = dt.getFullYear(), m = dt.getMonth() + n, dd = day || dt.getDate();
+  const last = new Date(y, m + 1, 0).getDate(); return new Date(y, m, Math.min(dd, last));
+}
+const midx = dt => dt.getFullYear() * 12 + dt.getMonth();
+const fromIdx = (i, day) => new Date(Math.floor(i / 12), i % 12, day || 1);
+const ymTxt = i => `${Math.floor(i / 12)}.${p2(i % 12 + 1)}월`;
+
+/* ---------- 날짜 직접 넣기 · 규칙 읽기 (v5) ---------- */
+const WD = ['일', '월', '화', '수', '목', '금', '토'];
+const fmtW = dt => `${fmt(dt)}(${WD[dt.getDay()]})`;
+// 영업일 계산용 공휴일 표 2026~2028 (참고용 · 임시공휴일은 빠져 있어요)
+const HOLI = new Set(('2026-01-01 2026-02-16 2026-02-17 2026-02-18 2026-03-01 2026-03-02 2026-05-05 2026-05-24 2026-05-25 2026-06-03 2026-08-15 2026-08-17 2026-09-24 2026-09-25 2026-09-26 2026-10-03 2026-10-05 2026-10-09 2026-12-25 ' +
+  '2027-01-01 2027-02-06 2027-02-07 2027-02-08 2027-02-09 2027-03-01 2027-05-05 2027-05-13 2027-08-15 2027-08-16 2027-09-14 2027-09-15 2027-09-16 2027-10-03 2027-10-04 2027-10-09 2027-10-11 2027-12-25 2027-12-27 ' +
+  '2028-01-01 2028-01-25 2028-01-26 2028-01-27 2028-03-01 2028-04-12 2028-05-02 2028-05-05 2028-06-06 2028-08-15 2028-10-02 2028-10-03 2028-10-04 2028-10-05 2028-10-09 2028-12-25').split(' '));
+const offDay = dt => dt.getDay() === 0 || dt.getDay() === 6 || HOLI.has(iso(dt));
+function addBiz(dt, n) { let x = new Date(dt), k = 0; while (k < n) { x = addDays(x, 1); if (!offDay(x)) k++; } return x; }
+function addUnit(dt, n, unit) { return unit === '영업일' ? addBiz(dt, n) : unit === '주' ? addDays(dt, 7 * n) : unit === '개월' ? addMonths(dt, n) : addDays(dt, n); }
+// "청구 후 N일", "결정 후 N영업일", "신청 후 N주" 같은 문장 읽기
+const ANCH = /(청구|결정|선정|승인|통보|통지|신청|접수|증빙\s*제출|서류\s*제출|제출)\s*(?:일)?\s*(?:한)?\s*(?:후|뒤|부터|로부터)?\s*(\d+)(?:\s*[~\-]\s*(\d+))?\s*(영업일|일|주|개월)/;
+function anchorRule(t) {
+  const m = (t || '').match(ANCH); if (!m) return null;
+  const w = m[1].replace(/\s/g, '');
+  return { kind: /청구|제출/.test(w) ? 'claim' : /결정|선정|승인|통보|통지/.test(w) ? 'decision' : 'apply', lo: +m[2], hi: m[3] ? +m[3] : null, unit: m[4] };
+}
+const UNITS = ['일', '주', '개월', '영업일'];
+const cpOf = (a, step) => { const c = a.customPeriod && a.customPeriod[step]; return c && c.n > 0 && UNITS.includes(c.unit) ? c : null; };
+const noNum = t => !/\d/.test(t || '');
+const CP_EXEMPT = /소급|별도 신청|사용$/;
+const BASIS = { rule: '<span class="lab b">규칙으로 계산</span>', mine: '<span class="lab g">내가 넣은 날짜로 계산</span>', ask: `<span class="lab n">기관 안내를 확인해요</span>` };
+const basisTag = b => BASIS[b] || '';
+const validIso = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= '2018-01-01' && v <= '2035-12-31' && !isNaN(new Date(v + 'T00:00:00'));
+
+// 결과 예상일 (일정_처리기간)
+function resultCalc(a, r) {
+  const t = fld(r, '일정_처리기간'), ap = d(a.appliedAt), claim = a.claimDate ? d(a.claimDate) : null;
+  const mk = (date, lo, basis, extra) => Object.assign({ date, lo, basis, raw: t, txt: date ? (lo ? `예상 ${fmtW(lo)} ~ ${fmtW(date)} 사이` : `예상 ${fmtW(date)}까지`) : null }, extra);
+  const cp0 = cpOf(a, 'result');
+  if (cp0) return mk(addUnit(claim || ap, cp0.n, cp0.unit), null, 'mine', { cp: cp0, cpOk: true, baseTxt: claim ? '청구일' : '신청일' });
+  if (/즉시/.test(t)) return mk(ap, null, 'rule', { txt: `신청한 날 바로(${fmtW(ap)})` });
+  const ru = anchorRule(t);
+  if (ru) {
+    const base = ru.kind === 'claim' ? claim : ap;
+    if (!base) return mk(null, null, 'ask', { need: '청구일(서류 낸 날)' });
+    return mk(addUnit(base, ru.hi || ru.lo, ru.unit), ru.hi ? addUnit(base, ru.lo, ru.unit) : null, ru.kind === 'claim' ? 'mine' : 'rule');
+  }
+  const u = { 일: n => addDays(ap, n), 주: n => addDays(ap, 7 * n), 개월: n => addMonths(ap, n) };
+  let m = t.match(/(\d+)\s*[~\-]\s*(\d+)\s*(개월|일|주)/);
+  if (m) return mk(u[m[3]](+m[2]), u[m[3]](+m[1]), 'rule');
+  m = t.match(/(\d+)\s*(개월|일|주)/);
+  if (m) return mk(u[m[2]](+m[1]), null, 'rule');
+  if (/다음\s*달/.test(t)) { const n = addMonths(ap, 1, 1); return { date: null, txt: `신청 다음 달(${n.getFullYear()}.${p2(n.getMonth() + 1)}월) 중`, raw: t, basis: 'rule' }; }
+  const cp = cpOf(a, 'result'), cpOk = !t || noNum(t);
+  if (cp && cpOk) return mk(addUnit(claim || ap, cp.n, cp.unit), null, 'mine', { cp, cpOk, baseTxt: claim ? '청구일' : '신청일' });
+  return { date: null, txt: null, raw: t, basis: 'ask', cpOk };
+}
+// 첫 지급 예상일 (일정_첫지급)
+function firstRule(a, t, ap, claim, resDate, resMine) {
+  let m;
+  const dec = resMine ? 'mine' : 'rule';
+  if ((m = t.match(/신청\s*월\s*(\d+)\s*일/))) return { date: new Date(ap.getFullYear(), ap.getMonth(), Math.min(+m[1], new Date(ap.getFullYear(), ap.getMonth() + 1, 0).getDate())), raw: t, basis: 'rule' };
+  if ((m = t.match(/다음\s*달\s*(\d+)\s*일/))) {
+    const byDecision = /(결정|선정|승인)/.test(t.split(/다음\s*달/)[0]);
+    const base = byDecision ? resDate : ap;
+    if (!base) return { date: null, raw: t, need: '결과 통보일', basis: 'ask' };
+    return { date: addMonths(base, 1, +m[1]), raw: t, basis: byDecision ? dec : 'rule' };
+  }
+  const ru = anchorRule(t);
+  if (ru) {
+    const n = ru.hi || ru.lo;
+    if (ru.kind === 'claim') return claim ? { date: addUnit(claim, n, ru.unit), raw: t, basis: 'mine', until: true } : { date: null, raw: t, need: '청구일(서류 낸 날)', basis: 'ask' };
+    if (ru.kind === 'decision') return resDate ? { date: addUnit(resDate, n, ru.unit), raw: t, basis: dec, until: true } : { date: null, raw: t, need: '결과 통보일', basis: 'ask' };
+    return { date: addUnit(ap, n, ru.unit), raw: t, basis: 'rule', until: true };
+  }
+  if ((m = t.match(/신청\s*월분?\s*부터.*매월\s*(\d+)\s*일/))) { let x = new Date(ap.getFullYear(), ap.getMonth(), +m[1]); if (x < ap) x = addMonths(x, 1, +m[1]); return { date: x, raw: t, basis: 'rule' }; }
+  if ((m = t.match(/(결정|선정|승인)\s*다음\s*날/))) { if (!resDate) return { date: null, raw: t, need: '결과 통보일', basis: 'ask' }; return { date: addDays(resDate, 1), raw: t, basis: dec }; }
+  return { date: null, raw: t, basis: 'ask' };
+}
+function firstCalc(a, r, resDate, resMine) {
+  const t = fld(r, '일정_첫지급'), ap = d(a.appliedAt), claim = a.claimDate ? d(a.claimDate) : null;
+  if (a.firstPayDate) return { date: d(a.firstPayDate), raw: t, basis: 'mine', user: true };
+  const f = t ? firstRule(a, t, ap, claim, resDate, resMine) : null;
+  if (f && (f.date || f.need)) return f;
+  const cp = cpOf(a, 'first'), cpOk = (!t || noNum(t)) && !CP_EXEMPT.test(t);
+  if (cp && cpOk) { const base = resDate || claim || ap; return { date: addUnit(base, cp.n, cp.unit), raw: t, basis: 'mine', cp, cpOk, baseTxt: resDate ? (resMine ? '결과 통보일' : '예상 결과일') : claim ? '청구일' : '신청일' }; }
+  return Object.assign(f || { date: null, raw: '', basis: 'ask' }, { cpOk });
+}
+// 지급 끝 (일정_지급끝) — 아이 출생일 기준
+function endCalc(r, birth, a, first) {
+  const t = fld(r, '일정_지급끝'), cpOk = !t || noNum(t);
+  const cp = cpOk && cpOf(a, 'end');
+  if (cp) {
+    if (!first || !first.date) return { date: null, raw: t, needFirst: true, cpOk };
+    const e = addUnit(first.date, cp.n, cp.unit); return { date: e, txt: `예상 ${fmtW(e)}까지`, raw: t, basis: 'mine', cp, cpOk };
+  }
+  if (!t) return { date: null, raw: '', cpOk: true, basis: 'ask' };
+  const need = { date: null, raw: t, needBirth: true };
+  let m;
+  const R = o => Object.assign(o, { basis: 'rule' });
+  if ((m = t.match(/생후\s*(\d+)\s*개월/))) { if (!birth) return need; const i = midx(birth) + +m[1]; return R({ idx: i, txt: `${ymTxt(i)}분까지`, raw: t }); }
+  if ((m = t.match(/만\s*(\d+)\s*세\s*생일\s*전\s*달/))) { if (!birth) return need; const i = midx(birth) + 12 * +m[1] - 1; return R({ idx: i, txt: `${ymTxt(i)}분까지`, raw: t }); }
+  if ((m = t.match(/(\d+)\s*세\s*출생월/))) { if (!birth) return need; const i = midx(birth) + 12 * +m[1]; return R({ idx: i, txt: `${ymTxt(i)}까지`, raw: t }); }
+  if ((m = t.match(/만\s*(\d+)\s*세\s*되기\s*전\s*날/))) { if (!birth) return need; const e = addDays(addYears(birth, +m[1]), -1); return R({ date: e, txt: `${fmt(e)}까지`, raw: t }); }
+  if ((m = t.match(/사용기한\s*출생일\S*\s*(\d+)\s*개월/))) { if (!birth) return need; const e = addMonths(birth, +m[1]); return R({ date: e, txt: `${fmt(e)}까지 사용`, raw: t }); }
+  if ((m = t.match(/출생일\S*\s*(\d+)\s*년/))) { if (!birth) return need; const e = addYears(birth, +m[1]); return R({ date: e, txt: `${fmt(e)}까지 사용`, raw: t }); }
+  return { date: null, txt: null, raw: t, cpOk, basis: 'ask' };
+}
+// 지급 간격 읽기 (개월/주/일)
+function cycleOf(mode, a) {
+  if (/분기/.test(mode)) return { n: 3, unit: '개월', basis: 'rule' };
+  if (/매월|월\s*1\s*회|월\s*\d|월\s*단위/.test(mode)) return { n: 1, unit: '개월', basis: 'rule' };
+  const cp = cpOf(a, 'cycle'); return cp && cp.unit !== '영업일' ? Object.assign({}, cp, { basis: 'mine' }) : null;
+}
+// 예상 지급 목록 [{key,label,date|null}]
+function paymentsCalc(a, r, first, end, birth) {
+  const mode = fld(r, '일정_지급방식');
+  const ap = d(a.appliedAt); let m, list = [], more = false;
+  const one = () => first && first.user ? [{ key: iso(first.date), label: fmt(first.date), date: first.date }] : [];
+  if (!mode) return { mode: '', list: one(), more: false, basis: first && first.user ? 'mine' : 'ask' };
+  const fb = first && first.user ? 'mine' : 'rule';
+  const mm = mode.match(/분할\s*(\d+)\s*회/) || mode.match(/분기별\s*(\d+)\s*회/);
+  if (mm) {
+    const n = +mm[1];
+    if (/분할/.test(mode) && /매년/.test(mode) && /출생월/.test(mode)) {
+      if (!birth) return { mode, list: [], need: '출생일' };
+      for (let k = 0; k < n; k++) {
+        if (k === 0 && first && first.date) list.push({ key: iso(first.date), label: fmt(first.date), date: first.date });
+        else { const x = addYears(birth, k); list.push({ key: `${x.getFullYear()}-${p2(x.getMonth() + 1)}`, label: `${x.getFullYear()}.${p2(x.getMonth() + 1)}월`, date: new Date(x.getFullYear(), x.getMonth(), 1), month: true }); }
+      }
+      return { mode, list, n, basis: 'rule' };
+    }
+    const cy = cycleOf(mode, a);
+    if (cy && first && first.date) {
+      for (let k = 0; k < n; k++) { const x = cy.unit === '개월' ? addMonths(first.date, k * cy.n) : addUnit(first.date, k * cy.n, cy.unit); list.push({ key: iso(x), label: fmt(x), date: x }); }
+      return { mode, list, n, cycle: cy, basis: cy.basis === 'mine' ? 'mine' : fb };
+    }
+    for (let k = 1; k <= n; k++) list.push({ key: 'seq-' + k, label: `${k}회차`, date: k === 1 && first && first.date ? first.date : null });
+    return { mode, list, n, cycleAsk: !cy, cpOk: !cy, basis: first && first.date ? fb : 'ask' };
+  }
+  if (/매월|월\s*1\s*회/.test(mode)) {
+    const dm = mode.match(/(\d+)\s*일/); let start = null;
+    if (first && first.date) start = first.date;
+    else if (dm) { start = new Date(ap.getFullYear(), ap.getMonth(), +dm[1]); if (start < ap) start = addMonths(start, 1, +dm[1]); }
+    if (!start) return { mode, list: one(), monthly: true, basis: 'ask' };
+    const day = first && first.user ? start.getDate() : dm ? +dm[1] : start.getDate();
+    const byIdx = end && end.idx != null, byCp = end && end.cp && end.date;
+    const cap = byIdx || byCp ? 36 : 6;
+    for (let k = 0; k < cap; k++) {
+      const x = addMonths(start, k, day);
+      if (byIdx && midx(x) > end.idx) break;
+      if (byCp && x > end.date) break;
+      list.push({ key: iso(x), label: fmt(x), date: x });
+      if (k === cap - 1 && !(byIdx || byCp)) more = true;
+    }
+    return { mode, list, more, monthly: true, day, basis: first && first.user ? 'mine' : 'rule' };
+  }
+  if (/일시금/.test(mode)) return { mode, list: [{ key: first && first.date ? iso(first.date) : 'seq-1', label: first && first.date ? fmt(first.date) : '1회', date: first ? first.date : null }], basis: first && first.date ? fb : 'ask' };
+  return { mode, list: one(), basis: first && first.user ? 'mine' : 'ask' };
+}
+function schedule(a, r) {
+  const birth = STATE ? birthOf(STATE) : null;
+  const res = resultCalc(a, r);
+  const resDate = a.resultDate ? d(a.resultDate) : res && res.date;
+  const first = firstCalc(a, r, resDate, !!a.resultDate), end = endCalc(r, birth, a, first);
+  const pay = paymentsCalc(a, r, first, end, birth);
+  return { res, resDate, first, end, pay, birth };
+}
+const recv = (a, key) => (a.payments || []).some(p => p.date === key && p.received);
+const dtOf = x => x && x.date ? x.date : null;
+// 앞으로 올 일정 중 가장 빠른 것
+function nextEvent(a) {
+  const r = RID[a.id]; if (!r || ['done', 'rejected'].includes(a.status)) return null;
+  const s = schedule(a, r), ev = [];
+  if (!a.resultDate && s.res && s.res.date && s.res.date >= TODAY && ['applied', 'waiting'].includes(a.status)) ev.push({ date: s.res.date, txt: `${nameOf(r)} 결과 예상 ${fmt(s.res.date)}` });
+  s.pay.list.forEach(p => { if (p.date && !p.month && p.date >= TODAY && !recv(a, p.key)) ev.push({ date: p.date, txt: `${nameOf(r)} 지급 예상 ${fmt(p.date)}` }); });
+  ev.sort((x, y) => x.date - y.date); return ev[0] || null;
+}
+function nextAppSummary() {
+  if (!APPS.length) return '';
+  const evs = APPS.map(nextEvent).filter(Boolean).sort((x, y) => x.date - y.date);
+  return `<a class="next" href="#/apps"><span class="tx"><b>내 신청 ${APPS.length}건</b>${evs.length ? `다음 일정: ${esc(evs[0].txt)}` : '다음 일정은 기관 안내를 확인해요'}</span>${CHEV}</a>`;
+}
+
+const METHODS = ['온라인', '방문'];
+function tlItem(cls, title, dateHtml, sub) {
+  return `<li class="at-i ${cls}"><div class="at-t">${title}</div>${dateHtml ? `<div class="at-d">${dateHtml}</div>` : ''}${sub ? `<div class="at-s">${sub}</div>` : ''}</li>`;
+}
+const cpTxt = c => `${c.n}${c.unit}`;
+function cpForm(a, step, label, cur, noBiz, fold) {
+  const id = esc(a.id), us = noBiz ? UNITS.filter(u => u !== '영업일') : UNITS;
+  const o = fold ? `<details class="cpf" ${cur ? 'open' : ''}><summary>기관이 다르게 알려 줬다면 기간 직접 넣기</summary>` : '', c = fold ? '</details>' : '';
+  return `${o}<div class="cp"><b>${label}</b>${cur ? ` · 지금 <b>${cpTxt(cur)}</b> 넣음` : ''}<div class="cp-row"><input type="number" inputmode="numeric" min="1" max="999" data-cpn aria-label="${label} 숫자" value="${cur ? cur.n : ''}"><select data-cpu aria-label="단위">${us.map(u => `<option ${cur && cur.unit === u ? 'selected' : ''}>${u}</option>`).join('')}</select><span>후</span><button class="btn sm" data-act="cpsave" data-id="${id}" data-step="${step}">계산</button>${cur ? `<button class="linkbtn" data-act="cpclear" data-id="${id}" data-step="${step}">지우기</button>` : ''}</div></div>${c}`;
+}
+function appCard(a) {
+  const r = RID[a.id];
+  const nm = r ? nameOf(r) : a.혜택명, sc = r ? scopeOf(r) : (a.구군 || '전국 공통');
+  if (!r) return `<div class="card ap"><div class="scope">${esc(sc)}</div><div class="name">${esc(nm)}</div><p class="meta">신청일 ${esc(fmt(d(a.appliedAt)))} · 이 혜택 정보를 지금 자료에서 찾지 못했어요.</p>${appDel(a)}</div>`;
+  const s = schedule(a, r), q = x => esc(x), st = a.status;
+  const doneRes = ['selected', 'paying', 'done'].includes(st) || !!a.resultDate, rej = st === 'rejected';
+  const anyRecv = (a.payments || []).some(p => p.received);
+  // 1 신청함
+  let h = '';
+  h += tlItem('done', '신청함', `<b>${fmtW(d(a.appliedAt))}</b>`, `${q(a.method || '신청 방법 미입력')}${a.memo ? ` · ${q(a.memo)}` : ''}${a.claimDate ? `<br>청구일(서류 낸 날) <b>${fmtW(d(a.claimDate))}</b>` : ''}`);
+  // 2 결과
+  let rd, rs;
+  const resHow = fld(r, '일정_결과안내');
+  if (a.resultDate) { rd = `<b>${fmtW(d(a.resultDate))}</b> 결과 나옴 ${basisTag('mine')}`; rs = rej ? '선정되지 않았어요' : ''; }
+  else if (s.res && s.res.txt) { rd = `<b>${s.res.txt}</b> ${basisTag(s.res.basis)}`; rs = s.res.cp ? `내가 넣은 기간: ${s.res.baseTxt} 후 ${cpTxt(s.res.cp)}` : `처리기간: ${q(s.res.raw)}${flag(r, '일정_처리기간')}`; }
+  else if (s.res && s.res.need) { rd = `<span class="mute">${s.res.need}을 아래에 넣으면 계산해요</span>`; rs = `처리기간: ${q(s.res.raw)}${flag(r, '일정_처리기간')}`; }
+  else { rd = `<span class="mute">${ASK}</span>`; rs = s.res && s.res.raw ? `처리기간: ${q(s.res.raw)}${flag(r, '일정_처리기간')}` : ''; }
+  if (resHow) rs += `${rs ? '<br>' : ''}결과 안내: ${q(resHow)}${flag(r, '일정_결과안내')}`;
+  if (!a.resultDate && s.res) rs += cpForm(a, 'result', '기관이 알려 준 처리기간', s.res.cp, false, !s.res.cpOk);
+  h += tlItem(doneRes || rej ? 'done' : 'now', rej ? '결과: 안 됐어요' : '결과 ' + (a.resultDate ? '' : '예상'), rd, rs);
+  if (!rej) {
+    // 3 첫 지급
+    let fd, fs = '';
+    const f = s.first, fraw = f && f.raw ? `기준: ${q(f.raw)}${flag(r, '일정_첫지급')}` : '';
+    if (f && f.date) { fd = `<b>${f.user ? fmtW(f.date) + ' 입금' : (f.until ? `예상 ${fmtW(f.date)}까지` : `예상 ${fmtW(f.date)}`)}</b> ${basisTag(f.basis)}`; fs = f.cp ? `내가 넣은 기간: ${f.baseTxt} 후 ${cpTxt(f.cp)}` : fraw; }
+    else if (f && f.need) { fd = `<span class="mute">${f.need}을 넣으면 계산해요</span>`; fs = fraw; }
+    else { fd = `<span class="mute">${ASK}</span>`; fs = fraw; }
+    if (f && f.cpOk && !f.user) fs += cpForm(a, 'first', '기관이 알려 준 지급 시점', f.cp);
+    h += tlItem(anyRecv ? 'done' : '', '첫 지급 예상', fd, fs);
+    // 4 지급 방식·주기
+    const p = s.pay; let pd = '', ps = '';
+    if (!p.mode) pd = `<span class="mute">${ASK}</span>`;
+    else {
+      pd = `<b>${q(p.mode)}</b>${flag(r, '일정_지급방식')}`;
+      if (p.need) ps = `${p.need}을 알려 주시면 지급 날짜를 계산해요. <a href="#/edit/birth">출생일 알려 주기</a>`;
+      else if (p.monthly) {
+        const nx = p.list.find(x => x.date && x.date >= TODAY && !recv(a, x.key));
+        ps = nx ? `다음 지급 예상 <b>${fmtW(nx.date)}</b> ${basisTag(p.basis)}` : p.list.length ? '예상 지급일이 모두 지났어요' : `${ASK}`;
+        if (p.list.length > 1 && p.basis === 'mine') ps += `<br>첫 입금일 날짜로 이어서 계산했어요`;
+      } else if (p.n) {
+        ps = `${p.n}회로 나눠 받아요 · 받은 ${p.list.filter(x => recv(a, x.key)).length}/${p.n}회`;
+        if (p.cycle) ps += ` · ${p.cycle.n}${p.cycle.unit} 간격 ${basisTag(p.basis)}`;
+        else if (p.cycleAsk) ps += `<br><span class="mute">${ASK}</span>` + cpForm(a, 'cycle', '기관이 알려 준 지급 간격', cpOf(a, 'cycle'), true);
+        if (p.cycle && p.cycle.basis === 'mine') ps += cpForm(a, 'cycle', '기관이 알려 준 지급 간격', cpOf(a, 'cycle'), true);
+      }
+    }
+    h += tlItem('', '지급 방식·주기', pd, ps);
+    // 5 지급 끝
+    let ed, es = '';
+    const en = s.end, eraw = en && en.raw ? `기준: ${q(en.raw)}${flag(r, '일정_지급끝')}` : '';
+    if (en && en.txt) { ed = `<b>${en.txt}</b> ${basisTag(en.basis)}`; es = en.cp ? `내가 넣은 기간: 첫 입금 후 ${cpTxt(en.cp)}` : eraw; if (s.pay.monthly && s.pay.list.length) { const left = s.pay.list.filter(x => !recv(a, x.key) && x.date >= TODAY).length; es += `<br>앞으로 받을 예상 <b>${left}회</b>${left && s.pay.list.length ? ` (남은 ${left}개월)` : ''}`; } }
+    else if (en && en.needBirth) { ed = `<span class="mute">출생일을 알면 계산해요</span>`; es = `${eraw} · <a href="#/edit/birth">출생일 알려 주기</a>`; }
+    else if (en && en.needFirst) { ed = `<span class="mute">첫 입금일을 넣으면 계산해요</span>`; es = eraw; }
+    else { ed = `<span class="mute">${ASK}</span>`; es = eraw; }
+    if (en && en.cpOk) es += cpForm(a, 'end', '기관이 알려 준 지급 기간(첫 입금 후)', en.cp);
+    h += tlItem(st === 'done' ? 'done' : '', '지급 끝', ed, es);
+  }
+  const chips = `<div class="chips ap-chips" role="group" aria-label="진행 상태">${ASTAT.map(([k, t]) => `<button class="chip" data-act="astat" data-id="${q(a.id)}" data-v="${k}" aria-pressed="${st === k}">${t}</button>`).join('')}</div>`;
+  const payList = !rej && s.pay.list.length ? `<details class="ap-pay" ${anyRecv || s.pay.list.length <= 4 ? 'open' : ''}><summary>예상 지급 ${s.pay.list.length}건${s.pay.more ? ' (앞으로 6개월만 보여요)' : ''} · 받은 건 체크</summary>
+    ${s.pay.list.map(x => `<label class="ck"><input type="checkbox" data-act="apay" data-id="${q(a.id)}" data-key="${q(x.key)}" ${recv(a, x.key) ? 'checked' : ''}><span>${x.label}${x.month ? ' <i>(월만 알아요)</i>' : ''}</span><em>${x.date && !x.month && x.date < TODAY && !recv(a, x.key) ? '받았는지 확인해요' : ''}</em></label>`).join('')}
+    ${s.pay.more ? `<p class="sm">이후 지급일은 ${ASK}.</p>` : ''}</details>` : '';
+  const dIn = (f, label, hint) => `<div class="ap-df"><label>${label}<input type="date" data-act="${f === 'resultDate' ? 'ares' : 'adate'}" data-field="${f}" data-id="${q(a.id)}" value="${q(a[f] || '')}" min="${q(f === 'resultDate' ? a.appliedAt : '2018-01-01')}" max="2035-12-31"></label>${a[f] ? `<button class="linkbtn" data-act="aclear" data-field="${f}" data-id="${q(a.id)}">지우기</button>` : ''}${hint ? `<span class="sm">${hint}</span>` : ''}</div>`;
+  const resIn = `<div class="ap-own"><h4>날짜 직접 넣기</h4><p class="sm">자동으로 계산하기 어려운 날짜는 직접 넣어 주세요. 넣은 날짜로 예상일을 다시 계산해요. 비워 둬도 돼요.</p>
+    ${dIn('claimDate', '청구일(또는 서류 낸 날)', '“청구 후 며칠” 같은 기준일이에요')}
+    ${dIn('resultDate', '결과 통보일(결정일)')}
+    ${dIn('firstPayDate', '첫 입금일', '매월·분할이면 이 날짜로 나머지 지급일을 계산해요')}</div>`;
+  return `<div class="card ap" data-id="${q(a.id)}">
+    <div class="row"><div style="min-width:0"><div class="scope">${q(sc)}</div><a class="name" style="display:block;color:var(--ink);text-decoration:none" href="#/detail/${r._id}">${q(nm)}</a></div><span class="lab ${st === 'rejected' ? 'n' : st === 'paying' || st === 'selected' ? 'g' : 'b'}">${astatTxt(st)}</span></div>
+    ${chips}
+    <ol class="at">${h}</ol>
+    ${resIn}${payList}
+    ${appDel(a)}</div>`;
+}
+const appDel = a => `<button class="linkbtn ap-del" data-act="adel" data-id="${esc(a.id)}">이 신청 기록 지우기</button>`;
+
+function screenApps() {
+  const list = APPS.slice().sort((x, y) => (y.appliedAt || '').localeCompare(x.appliedAt || ''));
+  return `<section class="screen"><div class="brand"><i></i>내 신청</div>
+    <div class="pad"><h1 class="q" tabindex="-1" style="font-size:24px">내 신청 ${list.length ? list.length + '건' : ''}</h1>
+    <p class="qs">신청한 혜택의 결과·지급 일정을 정리해 드려요. 날짜는 기관이 알려 준 처리기간으로 계산한 <b>예상</b>이에요. 이 기기에만 저장돼요.</p>
+    ${list.length ? `<div class="list">${list.map(appCard).join('')}</div>`
+      : empty('아직 신청한 혜택이 없어요', '혜택 상세 화면에서 “신청했어요”를 누르면 여기서 결과·지급 일정을 챙길 수 있어요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}
+    <p class="about" style="margin-top:18px">모르는 날짜는 짐작하지 않고 “${ASK}”라고 적어요. 정확한 일정은 신청한 기관에서 확인해 주세요.</p></div></section>`;
+}
+
+/* 신청 기록 시트 · 알림 · 토스트 */
+let toastT = null;
+function toast(t) {
+  let el = document.getElementById('toast');
+  if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.getElementById('app').appendChild(el); }
+  el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), 2600);
+}
+function closeSheet() { const s = document.getElementById('sheet'); if (s) s.remove(); }
+function openSheet(id) {
+  const r = RID[id]; if (!r) return; closeSheet();
+  const el = document.createElement('div'); el.id = 'sheet'; el.className = 'sheet-bg';
+  el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="신청 기록하기"><div class="grab"></div>
+    <h2>신청했어요</h2><p class="sm">${esc(nameOf(r))}</p>
+    <label class="fl">신청일<input type="date" id="sh-date" value="${iso(TODAY)}" max="${iso(TODAY)}" min="2018-01-01"></label>
+    <div class="fl">신청 방법<div class="chips" style="margin-top:6px">${METHODS.map((m, i) => `<button class="chip" data-meth="${m}" aria-pressed="${i === 0}">${m}</button>`).join('')}</div></div>
+    <label class="fl">메모 (선택)<input type="text" id="sh-memo" maxlength="60" placeholder="예: 접수번호, 담당자 등"></label>
+    <p class="msg err" id="sh-msg"></p>
+    <button class="btn" id="sh-save">저장하기</button><button class="linkbtn" id="sh-cancel" style="display:block;margin:6px auto 0">취소</button></div>`;
+  document.getElementById('app').appendChild(el);
+  let meth = METHODS[0];
+  el.querySelectorAll('[data-meth]').forEach(b => b.onclick = () => { meth = b.dataset.meth; el.querySelectorAll('[data-meth]').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+  el.onclick = e => { if (e.target === el) closeSheet(); };
+  el.querySelector('#sh-cancel').onclick = closeSheet;
+  el.querySelector('#sh-save').onclick = () => {
+    const dv = el.querySelector('#sh-date').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dv) || isNaN(new Date(dv + 'T00:00:00'))) { el.querySelector('#sh-msg').textContent = '신청일을 골라 주세요.'; return; }
+    const memo = el.querySelector('#sh-memo').value.trim();
+    const rec = { id, 혜택명: nameOf(r), 구군: r.구군 || '', appliedAt: dv, method: meth, memo, status: 'applied', resultDate: '', payments: [] };
+    const i = APPS.findIndex(a => a.id === id); if (i >= 0) APPS[i] = Object.assign(APPS[i], { appliedAt: dv, method: meth, memo }); else APPS.push(rec);
+    saveApps(); closeSheet(); go('#/apps'); toast('신청을 기록했어요');
+  };
+  el.querySelector('#sh-date').focus();
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-act]'); if (!t) return;
+  const a = t.dataset.act, id = t.dataset.id;
+  if (a === 'apply') openSheet(id);
+  else if (a === 'notyet') toast('아직 안 했어요로 두고, 마감 목록에 계속 보여 드릴게요');
+  else if (a === 'astat') { const x = APPS.find(z => z.id === id); if (x) { x.status = t.dataset.v; saveApps(); render(); } }
+  else if (a === 'adel') { if (confirm('이 신청 기록을 지울까요? 지우면 되돌릴 수 없어요.')) { APPS = APPS.filter(z => z.id !== id); saveApps(); render(); } }
+  else if (a === 'aclear') { const x = APPS.find(z => z.id === id); if (x && ['claimDate', 'resultDate', 'firstPayDate'].includes(t.dataset.field)) { x[t.dataset.field] = ''; saveApps(); render(); } }
+  else if (a === 'cpsave') {
+    const x = APPS.find(z => z.id === id), box = t.closest('.cp'); if (!x || !box) return;
+    const n = Math.floor(+box.querySelector('[data-cpn]').value), u = box.querySelector('[data-cpu]').value;
+    if (!(n > 0 && n <= 999)) { toast('1 이상의 숫자를 넣어 주세요'); return; }
+    x.customPeriod = Object.assign({}, x.customPeriod, { [t.dataset.step]: { n, unit: u } }); saveApps(); render();
+  } else if (a === 'cpclear') { const x = APPS.find(z => z.id === id); if (x && x.customPeriod) { delete x.customPeriod[t.dataset.step]; saveApps(); render(); } }
+  else if (a === 'notify') { if (NOTI[id]) delete NOTI[id]; else NOTI[id] = true; saveNoti(); render(); }
+});
+document.addEventListener('change', e => {
+  const t = e.target.closest('[data-act]'); if (!t) return;
+  const x = APPS.find(z => z.id === t.dataset.id); if (!x) return;
+  if (t.dataset.act === 'apay') {
+    x.payments = (x.payments || []).filter(p => p.date !== t.dataset.key);
+    if (t.checked) { x.payments.push({ date: t.dataset.key, received: true }); if (['applied', 'waiting', 'selected'].includes(x.status)) x.status = 'paying'; }
+    saveApps(); render();
+  } else if (t.dataset.act === 'adate') {
+    const f = t.dataset.field; if (!['claimDate', 'firstPayDate'].includes(f)) return;
+    x[f] = validIso(t.value) ? t.value : '';
+    if (f === 'firstPayDate' && x[f] && ['applied', 'waiting', 'selected'].includes(x.status)) x.status = 'paying';
+    saveApps(); render();
+  } else if (t.dataset.act === 'ares') {
+    x.resultDate = validIso(t.value) ? t.value : '';
+    if (x.resultDate && ['applied', 'waiting'].includes(x.status) ) x.status = 'selected';
+    saveApps(); render();
+  }
+});
 
 /* ---------- 라우터 ---------- */
 const view = document.getElementById('view');
@@ -333,29 +1026,30 @@ function route() {
   const h = location.hash || '#/';
   const parts = h.replace(/^#\//, '').split('/');
   const head = parts[0] || 'home';
-  if (!STATE && head !== 'start') { location.replace('#/start/1'); return null; }
+  if (!STATE && head !== 'start') { location.replace('#/start/sido'); return null; }
   return { head, a: parts[1] };
 }
-
+const TABS = ['home', 'deadline', 'apps', 'me'];
 function render() {
   const rt = route(); if (!rt) return;
   const h = location.hash || '#/';
-  // 방향 정하기
   let dir = 'fwd';
   if (stack.length > 1 && stack[stack.length - 2] === h) { stack.pop(); dir = 'back'; }
   else if (stack[stack.length - 1] !== h) stack.push(h);
   else dir = 'none';
-  const isTab = ['home', 'deadline', 'me'].includes(rt.head);
-  const prevTab = ['home', 'deadline', 'me'].includes((curHash || '').replace(/^#\//, '').split('/')[0] || 'home');
+  const isTab = TABS.includes(rt.head);
+  const prevTab = TABS.includes((curHash || '').replace(/^#\//, '').split('/')[0] || 'home');
   if (dir === 'fwd' && isTab && prevTab && curHash) dir = 'fade';
+  const prevTop = view.scrollTop;
   if (curHash) scrollMem[curHash] = view.scrollTop;
 
   let html;
   switch (rt.head) {
-    case 'start': { const n = Math.min(3, Math.max(1, +rt.a || 1)); html = screenStart(n); break; }
-    case 'edit': DRAFT = Object.assign({ gu: '', birth: '', order: 0 }, STATE); html = screenEdit(rt.a); break;
+    case 'start': { const id = steps(DRAFT).includes(rt.a) ? rt.a : steps(DRAFT)[0]; rt.a = id; html = screenQ(id, false); break; }
+    case 'edit': { const id = steps(DRAFT).includes(rt.a) ? rt.a : 'sit'; rt.a = id; html = screenQ(id, true); break; }
     case 'detail': html = screenDetail(rt.a); break;
     case 'deadline': html = screenDeadline(); break;
+    case 'apps': html = screenApps(); break;
     case 'me': html = screenMe(); break;
     default: html = screenResults();
   }
@@ -368,80 +1062,111 @@ function render() {
     const t = a.dataset.tab, on = (t === 'home' && rt.head === 'home') || t === rt.head;
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
-  view.scrollTop = dir === 'back' ? (scrollMem[h] || 0) : 0;
+  view.scrollTop = dir === 'back' ? (scrollMem[h] || 0) : dir === 'none' ? prevTop : 0;
   curHash = h;
-  document.title = '돈워리 베이비해피 · ' + ({ start: '시작', edit: '정보 바꾸기', detail: '혜택 상세', deadline: '마감', me: '내 정보' }[rt.head] || '결과');
-  if (dir !== 'back') sc.querySelector('h1[tabindex]')?.focus({ preventScroll: true });
-  bind(rt);
+  document.title = '돈워리 베이비해피 · ' + ({ start: '시작', edit: '정보 바꾸기', detail: '혜택 상세', deadline: '마감', apps: '내 신청', me: '내 정보' }[rt.head] || '결과');
+  if (dir !== 'back' && dir !== 'none') sc.querySelector('h1[tabindex]')?.focus({ preventScroll: true });
+  if (rt.head === 'start' || rt.head === 'edit') bindQ(rt);
 }
 
 function go(hash) { location.hash = hash; }
 function back() { if (stack.length > 1) history.back(); else go('#/'); }
-
-function commit() {
-  STATE = { gu: DRAFT.gu, birth: DRAFT.birth, order: +DRAFT.order };
-  save(STATE); CACHE = null; scrollMem = {};
-}
 const validDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= MIN_DATE && v <= MAX_DATE && !isNaN(new Date(v + 'T00:00:00'));
 
-function bind(rt) {
-  const edit = rt.head === 'edit';
-  const step = rt.head === 'start' ? Math.min(3, Math.max(1, +rt.a || 1)) : 0;
-  const which = edit ? rt.a : ['gu', 'date', 'order'][step - 1];
-  view.querySelectorAll('[data-gu]').forEach(b => b.onclick = () => {
-    DRAFT.gu = b.dataset.gu;
-    view.querySelectorAll('[data-gu]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    setTimeout(() => { if (edit) { commit(); history.back(); } else go('#/start/2'); }, 160);
+function finish() { STATE = Object.assign({}, DRAFT); CACHE = null; scrollMem = {}; persist(); stack = ['#/']; location.replace('#/'); }
+// 한 질문에 답한 뒤 이동
+function advance(id, edit) {
+  if (edit || STATE) {
+    const u = steps(DRAFT).find(k => !answered(k));
+    if (edit && u) location.replace('#/edit/' + u); else if (edit) history.back(); else go('#/');
+    return;
+  }
+  const list = steps(DRAFT), i = list.indexOf(id);
+  if (i + 1 < list.length) go('#/start/' + list[i + 1]); else finish();
+}
+
+function bindQ(rt) {
+  const edit = rt.head === 'edit', id = rt.a;
+  // 한 개 고르기
+  view.querySelectorAll('[data-k][data-v]').forEach(b => b.onclick = () => {
+    const k = b.dataset.k; let v = b.dataset.v; if (b.dataset.num) v = +v;
+    if (k === 'sido' && DRAFT.sido !== v) { DRAFT.gu = ''; }
+    setAns(k, v);
+    view.querySelectorAll(`[data-k="${k}"]`).forEach(x => x.setAttribute('aria-pressed', x === b));
+    setTimeout(() => advance(id, edit), 160);
   });
-  view.querySelectorAll('[data-ord]').forEach(b => b.onclick = () => {
-    DRAFT.order = +b.dataset.ord;
-    view.querySelectorAll('[data-ord]').forEach(x => x.setAttribute('aria-pressed', x === b));
-    setTimeout(() => {
-      if (!(DRAFT.gu && DRAFT.birth)) { go('#/start/1'); return; }
-      commit(); if (edit) history.back(); else { stack = ['#/']; location.replace('#/'); }
-    }, 160);
-  });
+  // 여러 개 고르기
+  const mnext = view.querySelector('#mnext');
+  if (mnext) {
+    const k = mnext.dataset.multi, upd = () => { mnext.disabled = !(DRAFT[k] && DRAFT[k].length); };
+    view.querySelectorAll('[data-mk]').forEach(b => b.onclick = () => {
+      let cur = (DRAFT[k] || []).slice(), v = b.dataset.v;
+      const excl = v === '?' || v === 'none';
+      if (cur.includes(v)) cur = cur.filter(x => x !== v);
+      else cur = excl ? [v] : [...cur.filter(x => x !== '?' && x !== 'none'), v];
+      DRAFT[k] = cur; persist();
+      view.querySelectorAll('[data-mk]').forEach(x => x.setAttribute('aria-pressed', cur.includes(x.dataset.v)));
+      upd();
+    });
+    upd();
+    mnext.onclick = () => { if (mnext.disabled) return; if (STATE) { STATE = Object.assign({}, DRAFT); CACHE = null; } persist(); advance(id, edit); };
+  }
+  // 나이
+  const agei = view.querySelector('#agei');
+  if (agei) {
+    const nb = view.querySelector('#agenext'), msg = view.querySelector('#agemsg');
+    const upd = () => { const n = +agei.value, ok = agei.value !== '' && n >= 18 && n <= 60; nb.disabled = !ok; msg.classList.toggle('err', agei.value !== '' && !ok); msg.textContent = agei.value !== '' && !ok ? '18~60세 사이로 넣어 주세요.' : '18~60세 사이로 넣어 주세요.'; };
+    agei.addEventListener('input', upd); upd();
+    nb.onclick = () => { if (!nb.disabled) { setAns('infAge', String(+agei.value)); advance(id, edit); } };
+  }
+  // 날짜
   const inp = view.querySelector('#bd');
   if (inp) {
     const nextBtn = view.querySelector('#next'), msg = view.querySelector('#bdmsg');
     const upd = () => {
       const v = inp.value, ok = validDate(v);
-      nextBtn.disabled = !ok;
-      msg.classList.remove('err');
+      nextBtn.disabled = !ok; msg.classList.remove('err');
       if (!v) msg.textContent = '2018년 1월 1일부터 2027년 12월 31일까지 고를 수 있어요.';
       else if (!ok) { msg.textContent = '2018년 1월 1일부터 2027년 12월 31일 사이 날짜만 고를 수 있어요.'; msg.classList.add('err'); }
-      else {
-        DRAFT.birth = v;
-        const fut = d(v) > TODAY;
-        msg.textContent = fut ? `${fmt(d(v))} · 아직 태어나기 전이에요. 출산 예정일로 계산할게요.` : `${fmt(d(v))} 출생으로 계산할게요.`;
-      }
+      else msg.textContent = d(v) > TODAY ? `${fmt(d(v))} · 아직 태어나기 전이에요. 출산 예정일로 계산할게요.` : `${fmt(d(v))} 출생으로 계산할게요.`;
       view.querySelectorAll('[data-year]').forEach(c => c.setAttribute('aria-pressed', ok && v.slice(0, 4) === c.dataset.year));
     };
     inp.addEventListener('input', upd); inp.addEventListener('change', upd); upd();
     view.querySelectorAll('[data-year]').forEach(c => c.onclick = () => {
       const y = +c.dataset.year, cur = inp.value && validDate(inp.value) ? d(inp.value) : TODAY;
       let m = cur.getMonth(), day = cur.getDate();
-      const t = new Date(y, m, day); if (t.getMonth() !== m) day = 28; // 2월 29일 보정
+      const t = new Date(y, m, day); if (t.getMonth() !== m) day = 28;
       inp.value = `${y}-${p2(m + 1)}-${p2(day)}`; upd();
     });
-    nextBtn.onclick = () => {
-      if (nextBtn.disabled) return;
-      DRAFT.birth = inp.value;
-      if (edit) { commit(); history.back(); } else go('#/start/3');
+    nextBtn.onclick = () => { if (!nextBtn.disabled) { setAns('birth', inp.value); advance(id, edit); } };
+  }
+  // 소득 계산 도우미
+  const hhn = view.querySelector('#hhn');
+  if (hhn) {
+    const im = view.querySelector('#incm'), msg = view.querySelector('#incmsg'), ok = view.querySelector('#incok'); let band = null;
+    const upd = () => {
+      const n = +hhn.value, m = im.value;
+      if (m === '' || isNaN(+m) || +m < 0) { band = null; ok.disabled = true; msg.textContent = '가구원 모두의 세전 월소득을 더해 주세요.'; return; }
+      const p = medianPct(n, +m); band = bandOf(p); ok.disabled = false;
+      msg.innerHTML = `${n === 7 ? '7명 이상' : n + '명'} 가구 중위소득(${MEDIAN_2026[n].toLocaleString()}원)의 약 <b>${Math.round(p)}%</b> → <b>${bandLabel(band)}</b> 구간이에요.`;
     };
+    hhn.onchange = upd; im.addEventListener('input', upd); upd();
+    ok.onclick = () => { if (band == null) return; DRAFT.hhN = +hhn.value; DRAFT.incM = im.value; setAns('income', band); advance(id, edit); };
   }
 }
 
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act],[data-scroll]'); if (!t) return;
   if (t.dataset.act === 'back') back();
-  else if (t.dataset.act === 'more') { document.getElementById('more').hidden = false; t.remove(); }
+  else if (t.dataset.act === 'more') { document.getElementById(t.dataset.target).hidden = false; t.remove(); }
   else if (t.dataset.act === 'reset') {
     if (confirm('저장된 정보를 지우고 처음부터 다시 입력할까요?')) {
-      try { localStorage.removeItem(KEY); } catch (er) {}
-      STATE = null; DRAFT = { gu: '', birth: '', order: 0 }; CACHE = null; stack = []; curHash = null; location.hash = '#/start/1';
+      try { localStorage.removeItem(KEY); localStorage.removeItem(KEY1); } catch (er) {}
+      STATE = null; DRAFT = Object.assign({}, BLANK); CACHE = null; stack = []; curHash = null; location.hash = '#/start/sido';
     }
-  } else if (t.dataset.scroll) { document.getElementById(t.dataset.scroll)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  } else if (t.dataset.scroll) {
+    const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  }
 });
 window.addEventListener('hashchange', render);
 render();
