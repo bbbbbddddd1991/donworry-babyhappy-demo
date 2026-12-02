@@ -1,0 +1,11 @@
+{
+  "name": "돈워리 베이비해피",
+  "short_name": "돈워리B해피",
+  "description": "아이 출생일로 받을 수 있는 출산·육아 혜택 찾기 (민간 서비스, 정부와 무관)",
+  "lang": "ko",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#F5F6F8",
+  "theme_color": "#3A45D9",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}
