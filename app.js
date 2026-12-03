@@ -16,7 +16,7 @@ function loadSido(sido) {   // 고른 시·도 파일 하나만 불러와요(한
   if (LOADING[sido]) return LOADING[sido];
   return LOADING[sido] = new Promise(res => {
     const done = ok => { delete LOADING[sido]; if (!LOADED[sido]) { const rows = (window.DWB_LOCAL && window.DWB_LOCAL[sido]) || []; prepLocal(sido, ok ? rows : []); if (!ok) LOADED[sido].failed = true; } indexRid(); res(LOADED[sido]); };
-    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=2';
+    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=5';
     sc.onload = () => done(true); sc.onerror = () => done(false); document.head.appendChild(sc);
   });
 }
@@ -52,8 +52,8 @@ function incStatus(N, p) { const df = p - N; return df <= -5 ? 'ok' : df >= 5 ? 
 const INC_WORD = { ok: '통과', no: '초과', unk: '근접' };
 const incNum = r => { const v = (r.조건_소득상한 || '').trim(); return /^\d+(\.\d+)?$/.test(v) ? +v : null; };
 /* 데이터의 '상위 N%'·'하위 N%'는 쉬운 말로 바꿔 보여 줘요 ('차상위'는 그대로) */
-const plain = t => (t || '').replace(/(소득\s*)?(?<!차)상위\s*약?\s*(\d+(?:\.\d+)?)\s*%/g, '소득이 높은 쪽 $2%').replace(/(소득\s*)?(?<!차)하위\s*약?\s*(\d+(?:\.\d+)?)\s*%/g, '소득이 낮은 쪽 $2%');
-const hasPlain = t => plain(t) !== (t || '');
+const plain = t => (t || '').replace(/통상임금\s*(\d+)\s*%/g, '월급의 $1%').replace(/통상임금/g, '월급').replace(/(소득\s*)?(?<!차)상위\s*약?\s*(\d+(?:\.\d+)?)\s*%/g, '소득이 높은 쪽 $2%').replace(/(소득\s*)?(?<!차)하위\s*약?\s*(\d+(?:\.\d+)?)\s*%/g, '소득이 낮은 쪽 $2%');
+const hasPlain = t => /(?<!차)(상위|하위)\s*약?\s*\d/.test(t || '');
 const BANDS = [50, 100, 150, 180, 200];
 const bandLabel = b => b === '?' || b === '' || b == null ? '잘 모르겠어요' : +b === 999 ? '중위 200% 초과' : `중위 ${b}% 이하`;
 
@@ -66,21 +66,23 @@ const OPT = {
   twin: [['n', '한 명이에요'], ['y', '쌍둥이(이상)예요']],
   hhN: [[1, '1명'], [2, '2명'], [3, '3명'], [4, '4명'], [5, '5명'], [6, '6명'], [7, '7명 이상']],
   dual: [['dual', '맞벌이예요'], ['single', '한 사람만 일해요'], ['none', '둘 다 일하지 않아요']],
+  role: [['mom', '엄마예요'], ['dad', '아빠예요'], ['other', '다른 보호자예요']],
   empMe: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요']],
   empSp: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요'], ['none', '배우자가 없어요']],
-  hh: [['single_parent', '한부모'], ['grand', '조손'], ['disab', '장애(부모 또는 아이)'], ['basic', '기초생활·차상위'], ['teen', '청소년 산모'], ['multicult', '다문화'], ['none', '해당 없음']],
+  hh: [['single_parent', '한부모 (미혼모·미혼부 포함)'], ['grand', '조손 가정'], ['disab', '장애 (부모 또는 아이)'], ['basic', '기초생활·차상위'], ['teen', '청소년 산모 (만 24세 이하)'], ['multicult', '다문화'], ['adopt', '입양 가정'], ['mil', '군인 가족'], ['farm', '농어업인'], ['nk', '북한이탈주민'], ['none', '해당 없음']],
   care: [['parent', '엄마·아빠가 직접'], ['grand', '조부모·친척이'], ['service', '돌봄 서비스(아이돌보미 등)'], ['daycare', '어린이집']],
   months: [['lt6', '6개월 미만'], ['6to12', '6개월~1년'], ['gt12', '1년 이상']],
 };
 const INF_TOKEN = { diag: '진단', iui: '인공수정', ivf_fresh: '체외수정_신선', ivf_frozen: '체외수정_동결', egg: '난자채취' };
 const INF_LABEL = { 진단: '진단', 인공수정: '인공수정', 체외수정_신선: '체외수정(신선)', 체외수정_동결: '체외수정(동결)', 난자채취: '난자 채취·동결' };
-const HH_TOKEN = { single_parent: '한부모', grand: '조손', disab: '장애', basic: '기초생활', teen: '청소년산모', multicult: '다문화' };
+const HH_TOKEN = { single_parent: '한부모', grand: '조손', disab: '장애', basic: '기초생활', teen: '청소년산모', multicult: '다문화', adopt: '입양', mil: '군인', farm: '농어업', nk: '북한이탈' };
+const HH_LAB = { 한부모: '한부모(미혼모·미혼부 포함) 가정', 조손: '조손 가정', 장애: '장애인 가정', 기초생활: '기초생활·차상위 가구', 청소년산모: '청소년 산모(만 24세 이하)', 다문화: '다문화 가정', 입양: '입양 가정', 군인: '군인 가족', 농어업: '농어업인', 북한이탈: '북한이탈주민', 다태아: '다태아(쌍둥이 등) 가정', 다자녀: '다자녀 가정', 저소득: '저소득 가구' };
 const optTxt = (k, v) => (OPT[k].find(o => String(o[0]) === String(v)) || [0, ''])[1];
 
 /* ---------- 저장 (v2, v1 정보는 옮겨 와요) ---------- */
 const KEY = 'aihyetaek.v2', KEY1 = 'aihyetaek.v1';
 const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '',
-  income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', empMe: '', empSp: '', hh: null, care: null, months: '' };
+  income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', role: '', empMe: '', empSp: '', salM: '', salD: '', hh: null, care: null, months: '' };
 function loadStore() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
@@ -180,7 +182,8 @@ function srcUrl(u) {
   let host = ''; try { host = new URL(first).hostname.replace(/^www\./, ''); } catch (e) {}
   return { url: first, host };
 }
-const isPlan = r => /예정|개편안/.test(r.상태 || '');
+const isPlan = r => /예정|개편안/.test(r.상태 || '') || !!r.정책단계;
+const isFuture = r => !!r.정책단계 && !(r.정책단계 === '확정·시행 예정' && r.적용출생일_시작 && new Date(r.적용출생일_시작 + 'T00:00:00') <= TODAY);   // v11: 곧 바뀌는 정책(확정 전·시작 전)은 현재 목록에 섞지 않고 따로 보여 줘요
 const scopeOf = r => r.구군 ? (r._auto ? (r._sg === '_본청' ? r._sido : r._sg) : /부산시|부산형/.test(r.혜택명 + r.메모) ? '부산시' : r.구군) : '전국 공통';
 const nameOf = r => r.혜택명.replace(/^\[부산시 공통\]\s*/, '');
 /* 혜택 유형 (빌드할 때 data-pipeline/rules_common.py classify()가 붙인 값) */
@@ -195,7 +198,7 @@ const TINFO = {
 };
 const typeOf = r => TINFO[r.혜택유형] ? r.혜택유형 : '';
 const typeChip = r => { const t = TINFO[typeOf(r)]; return t ? `<span class="tchip t-${t.k}"><i>${t.ic}</i>${t.lab}</span>` : ''; };
-const getLine = r => { const g = (r.받는것 || '').trim(); return g ? `<div class="get"><b>받는 것</b>${esc(g)}</div>` : ''; };
+const getLine = r => { const g = (r.받는것 || '').trim(); if (r.금액_헤드라인 && ['현금', '바우처·포인트'].includes(r.혜택유형)) return ''; return g ? `<div class="get"><b>받는 것</b>${esc(g)}</div>` : ''; };
 const INKIND = ['현물(물건)', '서비스·돌봄'];
 let TFILTER = '전체';   // 결과 화면 유형 칩 (저장하지 않아요)
 const CHIPS = ['전체', '현금', '바우처·포인트', '현물(물건)', '서비스·돌봄', '감면·할인', '의료비 지원', '휴가·제도'];
@@ -280,6 +283,8 @@ function evaluate(r, S) {
     const st = hreq.map(t => {
       if (mine.has(t)) return 'ok';
       if (t === '다자녀') return ord >= 3 ? 'ok' : (ord === 2 || S.twin === 'y' || !ord) ? 'unk' : 'no';
+      if (t === '다태아') return S.twin === 'y' ? 'ok' : S.twin === 'n' ? 'no' : 'unk';
+      if (t === '저소득') return mine.has('기초생활') ? 'ok' : known(S.income) ? (+S.income <= 100 ? 'ok' : +S.income >= 999 ? 'no' : 'unk') : 'unk';
       if (t === '조부모돌봄' || t === '돌봄서비스이용') {
         const cv = Array.isArray(S.care) && S.care.length && !S.care.includes('?') ? S.care : null, want = t === '조부모돌봄' ? 'grand' : 'service';
         return !cv ? 'unk' : cv.includes(want) ? 'ok' : 'no';
@@ -290,7 +295,7 @@ function evaluate(r, S) {
     const s = st.includes('ok') ? 'ok' : st.includes('unk') ? 'unk' : 'no';
     const careOnly = hreq.every(t => t === '조부모돌봄' || t === '돌봄서비스이용');
     if (careOnly) { const g = hreq[0] === '조부모돌봄'; push({ k: '돌봄', st: s, txt: s === 'ok' ? (g ? '조부모·친척이 돌보는 경우에 해당해요' : '돌봄 서비스를 쓰는 경우에 해당해요') : s === 'no' ? (g ? '조부모·친척이 아이를 돌볼 때 받는 혜택이에요' : '돌봄 서비스(아이돌보미 등)를 쓸 때 받는 혜택이에요') : (g ? '조부모·친척이 돌볼 때 받는 혜택이에요. 돌봄 방법을 몰라 확인이 필요해요' : '돌봄 서비스를 쓸 때 받는 혜택이에요. 돌봄 방법을 몰라 확인이 필요해요') }); }
-    else push({ k: '가구', st: s, txt: s === 'ok' ? `해당 가구(${hreq.join('·')})예요` : s === 'no' ? `${hreq.join('·')} 가구만 받을 수 있어요` : `${hreq.join('·')} 가구여야 해요. 확인이 필요해요` });
+    else push({ k: '가구', st: s, txt: s === 'ok' ? `해당 가구(${hreq.join('·')})예요` : s === 'no' ? `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요 (내 답: ${hhKnown ? (S.hh.includes('none') ? '해당 없음' : S.hh.map(x => optTxt('hh', x)).join('·')) : '쌍둥이 여부 등'})` : `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요. 우리 집이 해당하는지 확인이 필요해요` });
   }
   // 고용보험
   const ev = (r.조건_고용보험 || '').trim();
@@ -370,7 +375,7 @@ function compute(S) {
   const birth = bd || new Date(TODAY), lifeEnd = addYears(birth, 13), ORDER = +S.order || 0;
   const sd = known(S.sido) && REG[S.sido] ? S.sido : '', gu = sd && known(S.gu) ? S.gu : '';
   const LOC = sd ? localFor(sd, gu) : [];
-  const fl = r => stageOk(r, S);
+  const fl = r => stageOk(r, S) && !isFuture(r);
   const natBirth = hasBirth ? D.national.filter(r => /^출생일/.test(r.적용기준) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER) && fl(r)) : [];
   const locDated = hasBirth && sd ? LOC.filter(r => (r.적용출생일_시작 || r.적용출생일_끝) && inRange(birth, r.적용출생일_시작, r.적용출생일_끝) && orderOk(r, ORDER) && fl(r)) : [];
   const aroundBirth = r => /임신|출산|산모|분만|난임|미숙아|선천성/.test(r.혜택명) && !/크레딧|전기요금/.test(r.혜택명);
@@ -392,7 +397,7 @@ function compute(S) {
   let inf = null;
   if (hasSit(S, 'infert')) {
     const rows = [...D.national, ...LOC].filter(r => (splitV(r.조건_난임시술).length || /난임/.test(r.혜택명)) &&
-      inRange(TODAY, r.적용출생일_시작, r.적용출생일_끝) && !isPlan(r));
+      inRange(TODAY, r.적용출생일_시작, r.적용출생일_끝) && !isPlan(r) && !isFuture(r));
     inf = rows.map(r => ({ r, ev: evaluate(r, S), lim: limitInfo(r, S) }));
     // 같은 혜택은 한 장만: 지금 적용되는 기준 중 내 시술에 가장 딱 맞는 것
     const mineT = INF_TOKEN[S.infStage];
@@ -411,9 +416,121 @@ function compute(S) {
   const nonNo = items.filter(x => x.ev.st !== 'no');
   const care = { direct: [], service: [] };
   items.forEach(it => { const k = careKind(it.r); if (k) care[k].push(it); });
-  CACHE = { care, key, birth: hasBirth ? birth : null, hasBirth, gu, ORDER, items, by, dls, inf, born: hasBirth && birth <= TODAY,
+  const fut = futureItems(S, hasBirth ? birth : null, hasBirth && birth <= TODAY, lifeEnd, ORDER, LOC, fl0 => stageOk(fl0, S));
+  CACHE = { fut, care, key, birth: hasBirth ? birth : null, hasBirth, gu, ORDER, items, by, dls, inf, born: hasBirth && birth <= TODAY,
     age13: hasBirth && lifeEnd <= TODAY, dated: nonNo.filter(x => x.kind === 'dated'), total: items.length + (inf ? inf.length : 0) };
   return CACHE;
+}
+
+
+/* ---------- 곧 바뀌는 정책 (v11): 확정 전·시작 전 정책. 받을 수 있어요 목록·금액 합계·개수에 넣지 않아요 ---------- */
+const ST_ORDER = ['확정·시행 예정', '예산 통과·법 개정 중', '법안 논의 중', '정부 발표안'];
+const stageBadge = r => r.정책단계 === '확정·시행 예정' ? { c: 'ok', t: '확정·시행 예정' } : { c: 'no', t: '아직 확정 아님' };
+const ym = dt => `${dt.getFullYear()}-${p2(dt.getMonth() + 1)}`;
+const ageAt = (birth, t) => (t - birth) / 864e5 / 365.25;
+const ORD_MATCH = { '첫째': 1, '둘째': 2, '셋째 이상': 3 };
+function futureItems(S, birth, born, lifeEnd, ORDER, LOC, stOk) {
+  const rows = [...D.national, ...LOC].filter(r => isFuture(r) && stOk(r) && (!ORDER || !ORD_MATCH[r.자녀순위조건] || (ORDER >= 3 ? 3 : ORDER) === ORD_MATCH[r.자녀순위조건]));
+  const out = rows.map(r => ({ r, fit: futureFit(r, birth, born, lifeEnd) }));
+  out.sort((a, b) => ST_ORDER.indexOf(a.r.정책단계) - ST_ORDER.indexOf(b.r.정책단계) || (a.r.구군 ? 1 : 0) - (b.r.구군 ? 1 : 0));
+  return { all: out, hit: out.filter(x => x.fit.k !== 'no'), miss: out.filter(x => x.fit.k === 'no') };
+}
+// 우리 아이 해당 가능성: 아이 출생일/예정일 vs 적용 출생일(또는 적용 기간·나이)
+function futureFit(r, birth, born, lifeEnd) {
+  const conf = r.정책단계 === '확정·시행 예정', after = conf ? '시작되면 받을 수 있어요' : '확정되면 받을 수 있어요', pass = conf ? '시작되면' : '법이 통과되면';
+  if (!birth) return { k: 'unk', txt: '출생일·출산 예정일을 알려 주시면 우리 아이가 해당하는지 알려 드려요.' };
+  const bt = `${born ? '출생' : '출산 예정'} ${ym(birth)}`;
+  const S0 = r.적용출생일_시작 || '', E0 = r.적용출생일_끝 || '', alt = r.국회안_시작 || '';
+  const dated = /^출생일/.test(r.적용기준 || '') || (!r.적용기준 && S0);
+  if (dated) {
+    const early = alt && alt < S0 ? alt : S0;
+    if (E0 && birth > d(E0)) return { k: 'no', txt: `${bt} → ${E0.replace(/-/g, '.')}까지 태어난 아이가 대상이라 해당하지 않을 수 있어요.` };
+    if (early && birth < d(early)) return { k: 'no', txt: `${bt} → ${early.replace(/-/g, '.')} 이후 출생아부터 해당돼요. 우리 아이는 지금 있는 제도를 그대로 받아요.` };
+    if (alt && alt < S0 && birth < d(S0)) return { k: 'maybe', txt: `${bt} → 정부안(${S0.replace(/-/g, '.')} 이후 출생)에는 빠지지만, 국회 수정안(${alt.replace(/-/g, '.')} 이후 출생아 포함)이 법으로 확정되면 받을 수 있어요.` };
+    return { k: conf ? 'ok' : 'maybe', txt: `${bt} → ${r.정책단계 === '확정·시행 예정' ? `${S0.replace(/-/g, '.')} 이후 출생아라 ${after}.` : `${pass} 받을 수 있어요.`}` };
+  }
+  if (!S0 && !E0) return { k: 'unk', txt: '대상 기준이 아직 발표되지 않아 우리 아이가 해당하는지 알 수 없어요.' };
+  const S = d(S0) || new Date('1900-01-01'), E = d(E0) || new Date('2100-01-01');
+  const yr = (r.적용기준 || '').match(/대상\s*(\d{4})\s*~\s*(\d{4})년생/), ag = (r.연령구간 || '').match(/^(\d+)\s*~\s*(\d+)\s*세/);
+  let hit;
+  if (yr) hit = birth.getFullYear() >= +yr[1] && birth.getFullYear() <= +yr[2];
+  else if (ag) hit = ageAt(birth, E) >= +ag[1] && ageAt(birth, S) < +ag[2] + 1;
+  else hit = birth <= E && lifeEnd >= S;
+  const when = `${S0.replace(/-/g, '.')}부터`;
+  return hit ? { k: conf ? 'ok' : 'maybe', txt: `${bt} → 아이 나이가 대상에 들어가는 시기(${when})에 ${after}.` }
+    : { k: 'no', txt: `${bt} → 아이 나이·출생연도가 대상(${when})에 맞지 않을 수 있어요.` };
+}
+const LAW_NOTE = '예산은 정부가 돈을 잡아 둔 것이고, 법은 누구에게 언제 줄지를 정하는 거예요. 예산이 통과돼도 법이 바뀌어야 주는 정책이 있어요.';
+function stepper(r) {
+  const st = r.법안진행; if (!Array.isArray(st) || !st.length) return '';
+  const firstTodo = st.findIndex(x => x[1] !== 'done');
+  return `<div class="stp" role="list" aria-label="법안 진행 단계">${st.map((x, i) => `<span class="sp ${x[1]} ${i === firstTodo ? 'nx' : ''}" role="listitem"><i>${x[1] === 'done' ? '●' : '○'}</i><b>${esc(x[0])}</b>${x[2] ? `<small>${esc(x[2])}</small>` : ''}</span>`).join('')}</div>`;
+}
+function stepperInline(r) {
+  const st = r.법안진행; if (!Array.isArray(st) || !st.length) return '';
+  return `<div class="stp-i" aria-label="법안 진행 단계">${st.slice(0, 4).map(x => `<span class="${x[1]}">${x[1] === 'done' ? '●' : '○'}${esc(x[0])}</span>`).join(' ')}</div>`;
+}
+const startTxt = r => { const a = r.적용출생일_시작, b = r.국회안_시작; return a ? `${a.replace(/-/g, '.')}${/^출생일/.test(r.적용기준 || '') || !r.적용기준 ? ' 이후 출생아' : ' 부터'}${b && b < a ? ` (국회 수정안은 ${b.replace(/-/g, '.')} 이후 출생아)` : ''}` : ''; };
+function futCard(x) {
+  const r = x.r, b = stageBadge(r), src = srcUrl(r.출처URL);
+  return `<a class="card fut ${b.c}" href="#/detail/${r._id}">
+    <div class="fbadge ${b.c}">${b.t}</div>
+    <div class="row"><div style="min-width:0"><div class="scope">${esc(scopeOf(r))}${r.버전 ? ` · ${esc(r.버전)}` : ''} · ${esc(r.정책단계)}</div><div class="name">${esc(nameOf(r))}</div></div>${CHEV}</div>
+    ${stepperInline(r)}
+    ${amtBlock(r)}
+    ${startTxt(r) ? `<div class="meta"><b style="color:var(--ink)">예상 적용</b> ${esc(startTxt(r))}</div>` : ''}
+    <div class="fit ${x.fit.k}"><b>우리 아이 해당 가능성</b>${esc(x.fit.txt)}</div>
+    ${r.바뀌는것 ? `<div class="repl"><b>바뀌는 것</b>${esc(r.바뀌는것)}</div>` : ''}
+    <div class="labs">${r.신뢰도 === '보도' ? '<span class="lab press">[언론보도 근거]</span>' : ''}<span>${src ? esc(src.host) : '출처 확인'} · ${esc((r.확인일 || '').replace(/-/g, '.'))} 확인</span></div>
+  </a>`;
+}
+function futureSection(c, flt) {
+  if (flt && flt !== '전체') return '';
+  const f = c.fut; if (!f || !f.all.length) return '';
+  return `<div class="sec" id="s-fut"><h2>곧 바뀌는 정책<span class="cnt">${f.hit.length}</span></h2>
+    <p class="lead">아직 시작 전이거나 확정되지 않은 정책이에요. <b>위의 “받을 수 있어요” 개수와 금액에는 넣지 않았어요.</b> 달라질 수 있어요.</p>
+    <div class="list">${f.hit.map(futCard).join('') || '<p class="meta">우리 아이에게 해당할 수 있는 곧 바뀌는 정책은 아직 없어요.</p>'}</div>
+    ${f.miss.length ? `<details class="cmore"><summary>우리 아이는 해당 안 될 수 있는 것 ${f.miss.length}개</summary><div class="list">${f.miss.map(futCard).join('')}</div></details>` : ''}
+    ${watchToggle()}</div>`;
+}
+/* 확정 알림(앱 안에서만): 단계가 바뀌었는지 마지막으로 본 값(localStorage)과 비교해서 배너로 알려 줘요 */
+const WKEY = 'aihyetaek.watch.v1';
+let WATCH = (() => { try { return JSON.parse(localStorage.getItem(WKEY)); } catch (e) { return null; } })(); if (!WATCH || typeof WATCH !== 'object') WATCH = { on: false, seen: {} }; if (!WATCH.seen || typeof WATCH.seen !== 'object') WATCH.seen = {};
+const saveWatch = () => { try { localStorage.setItem(WKEY, JSON.stringify(WATCH)); } catch (e) {} };
+const pkey = r => r.혜택ID ? `n|${r.혜택ID}|${r.혜택명}` : `l|${r.구군}|${r.혜택명}`;
+const doneN = r => Array.isArray(r.법안진행) ? r.법안진행.filter(x => x[1] === 'done').length : 0;
+function watchNow() {   // 지금 자료에서 곧 바뀌는 정책들의 단계(불러온 지역 자료만)
+  const m = {}; [...D.national, ...ALLLOCAL].forEach(r => { if (isFuture(r)) m[pkey(r)] = { s: r.정책단계, p: doneN(r), l: r.법안명 || '', n: nameOf(r), st: (r.법안진행 || []).map(x => x[0] + ':' + x[1]) }; });
+  return m;
+}
+function watchChanges() {
+  if (!WATCH.on || !Object.keys(WATCH.seen).length) return [];
+  const now = watchNow(), msgs = [], loadedSido = new Set(Object.keys(LOADED)), seenMsg = new Set();
+  const add = t => { if (!seenMsg.has(t)) { seenMsg.add(t); msgs.push(t); } };
+  Object.entries(WATCH.seen).forEach(([k, o]) => {
+    if (k.startsWith('l|') && ![...loadedSido].some(sd => k.startsWith('l|' + sd))) return;   // 아직 안 불러온 지역은 비교하지 않아요
+    const n = now[k], nm = o.n || '정책';
+    if (!n) add(o.l ? `${o.l} 법이 통과됐어요 — ${nm}이(가) 시행 단계로 넘어갔어요` : `${nm}이(가) 시행 단계로 넘어갔어요`);
+    else if (n.s !== o.s) {
+      if (n.s === '확정·시행 예정') add(o.l || n.l ? `${o.l || n.l} 법이 통과됐어요` : `${nm}이(가) 확정됐어요`);
+      else if (o.s === '정부 발표안' || o.s === '법안 논의 중') add(`${nm}: ${n.s} 단계가 됐어요`);
+      else add(`${nm}: 단계가 ${o.s} → ${n.s}로 바뀌었어요`);
+    } else if (n.p > o.p) { const last = (r => r && r.split(':')[0])((n.st.filter(x => x.endsWith(':done')).pop()) || ''); add(`${n.l || nm} 법안이 한 단계 나아갔어요${last ? ` (${last} 통과)` : ''}`); }
+  });
+  return msgs;
+}
+function ackWatch() {   // 지금 단계를 '본 것'으로 저장 (아직 안 불러온 지역 기록은 그대로 둬요)
+  const now = watchNow(), ld = Object.keys(LOADED);
+  Object.keys(WATCH.seen).forEach(k => { if (!now[k] && (k.startsWith('n|') || ld.some(sd => k.startsWith('l|' + sd)))) delete WATCH.seen[k]; });
+  Object.assign(WATCH.seen, now); saveWatch();
+}
+function watchBanner() {
+  const m = watchChanges(); if (!m.length) return '';
+  return `<div class="wbanner" role="status">${m.map(t => `<b>${esc(t)}</b>`).join('')}<button class="btn sm" data-act="watch-ok">확인했어요</button></div>`;
+}
+function watchToggle() {
+  return `<button class="notibtn wtg" data-act="watch" aria-pressed="${WATCH.on}"><span class="sw"></span>정책이 확정되면 앱 안에서 알려 주기${WATCH.on ? ' · 켜짐' : ''}</button>
+    <p class="sm" style="margin-top:6px">이 기기에만 저장돼요. 자료가 새로 바뀌어 단계가 달라지면 이 앱을 열 때 위에 알려 드려요. 문자·푸시 알림은 아니에요.</p>`;
 }
 
 /* ---------- 조각 ---------- */
@@ -440,7 +557,7 @@ function card(r, o = {}) {
       <div class="scope">${esc(scopeOf(r))}${r.버전 ? ` · ${esc(r.버전)}` : ''}</div>
       <div class="name">${esc(nameOf(r))}</div></div>${dl && !o.noDl ? badge(dl) : ''}${o.noChev ? '' : CHEV}</div>
     <div class="tline">${typeChip(r)}</div>${getLine(r)}
-    <div class="amt">${esc(amountOf(r))}</div>
+    ${amtBlock(r)}
     ${incLine(r)}
     ${o.showDeadline && r.신청기한 ? `<div class="meta"><b style="color:var(--ink)">신청기한</b> ${esc(r.신청기한)}</div>` : ''}
     ${o.ev ? evNote(o.ev) : ''}
@@ -454,7 +571,7 @@ function group2(list, ev) {
   const gname = list.length > 1 ? first.혜택명.replace(/\s*(v\d+.*|\d{4}.*|\(.*\))$/, '') || first.혜택명 : first.혜택명;
   const verHtml = r => `<a class="ver ${isPlan(r) ? 'plan' : ''}" href="#/detail/${r._id}">
       <div class="vb"><div class="vp">${esc(per(r))}${r.버전 ? ` · ${esc(r.버전)}` : ''}</div>
-      <div class="va">${esc(amountOf(r))}</div>
+      <div class="va">${amtBlock(r)}</div>
       ${isPlan(r) ? '<div class="labs" style="margin-top:6px"><span class="lab plan">발표안 · 확정 전</span></div>' : ''}</div>${CHEV}</a>`;
   return `<div class="grp"><div class="gh"><div class="scope">전국 공통${rest.length ? ' · 지금 적용되는 기준' : list.length > 1 ? ` · 기간별 ${list.length}개 규칙` : ''}</div><div class="name">${esc(gname)}</div><div class="tline">${typeChip(first)}</div>${getLine(shown[0])}</div>
     ${shown.map(verHtml).join('')}
@@ -484,10 +601,11 @@ function steps(S) {
   s.push('sit');
   if (hasSit(S, 'infert')) s.push('infStage', 'infAge', 'infCount', 'marriage');
   if (!sitKnown(S) || ['preg', 'born', 'raising'].some(k => hasSit(S, k))) s.push('birth', 'order', 'twin');
-  s.push('hhN', 'income', 'dual', 'care', 'empMe', 'empSp', 'hh', 'months');
+  s.push('hhN', 'income', 'dual', 'care', 'role', 'empMe', 'empSp', 'sal', 'hh', 'months');
   return s;
 }
-const answered = k => { const v = DRAFT[k]; return Array.isArray(v) ? v.length > 0 : v !== '' && v != null; };
+const salOk = v => v !== '' && v != null && v !== '?' && !isNaN(+v) && +v > 0;
+const answered = k => { if (k === 'sal') return DRAFT.salM !== '' && DRAFT.salM != null || DRAFT.salD !== '' && DRAFT.salD != null; const v = DRAFT[k]; return Array.isArray(v) ? v.length > 0 : v !== '' && v != null; };
 const SKIPTXT = '<button class="opt unk" data-k="__K__" data-v="?">잘 모르겠어요</button>';
 const unkBtn = k => `<div class="stack" style="margin-top:12px">${SKIPTXT.replace('__K__', k)}</div>`;
 const pressed = (k, v) => String(DRAFT[k]) === String(v);
@@ -540,9 +658,14 @@ function questionOf(id) {
     case 'income': return { t: '가구 소득은 어느 정도예요?', s: '아래에서 구간을 고르거나, 맨 아래에 월 소득(또는 연소득)을 직접 넣으면 더 정확하게 비교해요.', b: incomeBody() };
     case 'dual': return { t: '맞벌이세요?', s: '맞벌이 가구를 위한 지원이 따로 있어요.', b: singles('dual', true) };
     case 'care': return { t: '아이 돌봄은 누가 하나요(할 예정인가요)?', s: '해당하는 걸 모두 골라 주세요. 조부모·친척이 돌볼 때 받는 지원금, 돌봄 서비스를 쓸 때 받는 지원이 달라요.', b: multis('care'), multi: 'care' };
+    case 'role': return { t: '아이의 엄마·아빠 중 어느 쪽이세요?', s: '본인·배우자의 고용보험 답을 엄마·아빠로 나눠 휴직·휴가 급여를 계산하는 데 써요.', b: singles('role', true) + unkBtn('role') };
+    case 'sal': return { t: '월급(세전)을 알려 주세요', s: '선택이에요. 육아휴직·출산휴가 급여를 내 월급으로 계산해 드려요. 이 기기에만 저장돼요.', cta: '다음', ctaId: 'salnext',
+      b: `<div class="datebox"><label for="salm">엄마 월급 (세전, 만원)</label><input id="salm" type="number" inputmode="numeric" min="0" max="9999" placeholder="예: 300" value="${esc(String(known(DRAFT.salM) ? DRAFT.salM : ''))}">
+      <label for="sald" style="margin-top:14px;display:block">아빠 월급 (세전, 만원)</label><input id="sald" type="number" inputmode="numeric" min="0" max="9999" placeholder="예: 400" value="${esc(String(known(DRAFT.salD) ? DRAFT.salD : ''))}">
+      <div class="msg" id="salmsg" role="status">한쪽만 넣어도 돼요. 세전은 세금·4대보험을 떼기 전 금액(월급 명세서 총 지급액)이에요.</div></div><div class="stack" style="margin-top:12px"><button class="opt unk" id="salskip">잘 모르겠어요 · 건너뛰기</button></div>` };
     case 'empMe': return { t: '본인은 고용보험에 가입돼 있나요?', s: '출산·육아 휴직급여 같은 혜택을 가려요. 직장가입자면 보통 가입돼 있어요.', b: singles('empMe', true) };
     case 'empSp': return { t: '배우자는 고용보험에 가입돼 있나요?', s: '', b: singles('empSp', true) };
-    case 'hh': return { t: '해당하는 가구가 있나요?', s: '해당하는 걸 모두 골라 주세요.', b: multis('hh'), multi: 'hh' };
+    case 'hh': return { t: '우리 집에 해당하는 것이 있나요?', s: '해당하는 걸 모두 골라 주세요. 한부모·장애·다문화처럼 특정 가구만 받는 혜택은, 해당하지 않으면 “해당 안 될 수 있어요”로 보내 드려요.', b: multis('hh'), multi: 'hh' };
     case 'months': return { t: '지금 주소에 산 지 얼마나 됐어요?', s: '“OO시에 6개월 이상 거주” 같은 조건을 확인해요.', b: singles('months', true) };
   }
   return { t: '', s: '', b: '' };
@@ -570,8 +693,9 @@ function screenQ(id, edit) {
 
 /* ---------- 화면 ---------- */
 const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
-  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '해당 가구', months: '지금 주소에 산 기간' };
+  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', months: '지금 주소에 산 기간' };
 function ansText(k) {
+  if (k === 'sal') return answered('sal') ? (DRAFT.salM === '?' && DRAFT.salD === '?' ? '잘 모르겠어요' : (() => { const a = [salOk(DRAFT.salM) ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', salOk(DRAFT.salD) ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; })()) : '아직 답하지 않았어요';
   const v = DRAFT[k];
   if (Array.isArray(v) ? !v.length : (v === '' || v == null)) return '아직 답하지 않았어요';
   if (v === '?' || (Array.isArray(v) && v.includes('?'))) return k === 'care' ? '아직 몰라요' : '잘 모르겠어요';
@@ -583,6 +707,7 @@ function ansText(k) {
     case 'order': return ORD_TXT[v];
     case 'income': return bandLabel(v) + (incKnown(DRAFT) ? ` · 월 ${DRAFT.incM}만원(세전)${DRAFT.incU === 'y' ? `, 연 ${DRAFT.incRaw}만원÷12` : ''}` : '');
     case 'sido': case 'gu': return v;
+    case 'sal': { const a = [known(DRAFT.salM) && DRAFT.salM !== '' ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', known(DRAFT.salD) && DRAFT.salD !== '' ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; }
     default: return optTxt(k, v);
   }
 }
@@ -603,7 +728,7 @@ function infSection(c, flt) {
   const mine = INF_TOKEN[STATE.infStage];
   const one = ({ r, ev, lim }) => `<a class="card" href="#/detail/${r._id}"><div class="row"><div style="min-width:0"><div class="scope">${esc(scopeOf(r))}${r.버전 ? ` · ${esc(r.버전.replace(/^시술별-/, ''))}` : ''}</div><div class="name">${esc(nameOf(r))}</div></div>${CHEV}</div>
       <div class="tline">${typeChip(r)}</div>${getLine(r)}
-      <div class="amt" style="font-size:16px">${esc(amountOf(r))}</div>${incLine(r)}
+      ${amtBlock(r)}${incLine(r)}
       <div class="meta">${lim.per ? `<b style="color:var(--ink)">${esc(lim.per)}</b> · ` : ''}${esc(lim.hint)}</div>${evNote(ev)}</a>`;
   const grp = (label, rows, mark) => `<div class="infg ${mark ? 'mine' : ''}"><h3>${esc(label)}${mark ? '<span class="lab g">내 시술</span>' : ''}</h3>${rows.length ? `<div class="list">${rows.map(one).join('')}</div>` : '<p class="meta">이 시술에 해당하는 지원을 아직 찾지 못했어요. 담당 기관에 확인해 주세요.</p>'}</div>`;
   const tokOf = x => { const tk = splitV(x.r.조건_난임시술); return tk.includes(mine) ? mine : types.find(t => tk.includes(t)) || ''; };
@@ -667,7 +792,7 @@ function screenResults() {
   const splitHtml = c.total && c.items.some(it => itemType(it)) ? `<div class="splitline">받을 수 있거나 확인할 혜택 중 <b>돈 ${cntOk('현금')}</b> · 바우처·포인트 ${cntOk('바우처·포인트')} · 물건·서비스 ${cntOk(INKIND)}<span>금액을 더할 때는 돈(현금)만 더해요. 바우처는 따로, 물건·서비스는 돈으로 계산하지 않아요.</span></div>` : '';
   return `<section class="screen"><div class="brand"><i></i>${WM}<span class="priv">민간 서비스 · 정부와 무관</span></div>
     <div class="summary">
-      <div class="who"><span>${esc(summaryLine(S, c))}</span><a href="#/me" aria-label="내 정보 바꾸기">바꾸기</a></div>
+      <div class="who"><span>${esc(summaryLine(S, c))}</span><span class="whol"><a href="#/me" aria-label="내 정보 바꾸기">바꾸기</a><button class="redo" data-act="reset" type="button">↻ 설문 다시 하기</button></span></div>
       ${c.total ? (nOk ? `<div class="big">바로 받을 수 있는<br>혜택 <b>${nOk}</b>가지</div>` : `<div class="big">확인해 볼<br>혜택 <b>${nUnk}</b>가지</div>`) : '<div class="big">찾은 혜택이 없어요</div>'}
       <div class="pills">
         <button class="pill g" data-scroll="s-ok">받을 수 있어요 <b>${nOk}</b></button>
@@ -676,7 +801,8 @@ function screenResults() {
       </div>
       ${splitHtml}${nextAppSummary()}${nextHtml}
     </div>
-    ${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
+    ${watchBanner()}${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
+    ${c.fut && c.fut.hit.length ? `<button class="futlink" data-scroll="s-fut"><b>곧 바뀌는 정책 ${c.fut.hit.length}건</b><span>아직 확정 전이라 위 개수·금액에는 넣지 않았어요 ›</span></button>` : ''}
     ${chipsHtml}
     ${careSection(c, pass)}
     ${kindSec}
@@ -684,6 +810,7 @@ function screenResults() {
     ${flt !== '전체' && !ok.length && !unk.length && !no.length && !careAll.some(it => pass(it) && careSet.has(it)) && !(flt === '의료비 지원' && c.inf && c.inf.some(x => typeOf(x.r) === flt)) ? `<div class="sec">${empty('이 종류의 혜택은 아직 없어요', '다른 종류를 눌러 보세요.', '<button class="btn ghost sm" data-tf="전체">전체 보기</button>')}</div>` : ''}
     ${sectionHtml('s-ok', '받을 수 있어요', '내가 답한 조건으로 볼 때 모두 맞아요. 신청 전에 담당 기관에서 한 번 더 확인해 주세요.', ok)}
     ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
+    ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
@@ -707,7 +834,7 @@ function screenDeadline() {
         <div class="name">${esc(nameOf(r))}</div>
         ${!dl.unborn && dl.left <= 7 ? `<div class="dl-warn">${dl.left === 0 ? '오늘이 마지막 날이에요' : dl.left === 1 ? '내일이 마지막 날이에요' : `${dl.left}일 남았어요`}</div>` : ''}
         <div class="amt" style="font-size:22px;-webkit-line-clamp:2">${esc(dl.date)}<span style="font-size:15px;font-weight:600;color:var(--sub)"> 까지 ${dl.verb}</span></div>
-        <div class="meta">${esc(amountOf(r))}</div>${evNote(ev)}</a>
+        <div class="meta">${esc(r.금액_헤드라인 || amountOf(r))}</div>${evNote(ev)}</a>
         <button class="notibtn" data-act="notify" data-id="${esc(k)}" aria-pressed="${on}"><span class="sw"></span>알림 받기${on ? ' · 켜짐(앱 안에서만)' : ''}</button></div>`; }).join('')}</div>`
       : empty('지금 열려 있는 마감이 없어요', doneN ? '열려 있는 마감을 모두 신청했어요.' : c.hasBirth ? (c.dated.length ? '출생일 기준 혜택의 신청기한이 모두 지났거나 날짜를 계산할 수 없어요.' : '이 출생일에 해당하는 출생일 기준 혜택이 없어요.') : '출생일·출산 예정일을 알려 주시면 신청 마감을 계산해 드려요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}
     ${(nodl || over) ? `<p class="about" style="margin-top:18px">${over ? `기한이 지났을 수 있는 혜택 ${over}개` : ''}${over && nodl ? ', ' : ''}${nodl ? `기한을 날짜로 계산할 수 없는 혜택 ${nodl}개` : ''}는 이 목록에서 뺐어요. 결과 화면의 카드에서 확인해 주세요.</p>` : ''}
@@ -722,8 +849,10 @@ function screenMe() {
   return `<section class="screen"><div class="brand"><i></i>내 정보</div>
     <div class="pad"><h1 class="q" tabindex="-1" style="font-size:24px">내가 답한 조건</h1>
     <p class="qs">하나씩 바꿀 수 있어요. 바꾸면 결과가 바로 다시 계산돼요. 이 기기에만 저장돼요.</p>
+    ${watchBanner()}
     ${rows}
     <div class="setrow dis" aria-disabled="true"><span class="vb"><span class="k">아이 추가</span><br><span class="v">다른 아이도 함께 보기</span></span><span class="ed">준비 중</span></div>
+    <h2 style="font-size:18px;margin:26px 4px 10px">정책 알림</h2>${watchToggle()}
     <h2 style="font-size:18px;margin:26px 4px 10px">데이터 안내</h2>
     <div class="priv-box"><b>민간 서비스예요.</b> 돈워리 베이비해피는 정부·지자체와 관련이 없어요.</div>
     <div class="about">
@@ -732,9 +861,9 @@ function screenMe() {
       <p><b>소득 기준 금액</b> 2026년 기준 중위소득(<a href="${MEDIAN_SRC}" target="_blank" rel="noopener">보건복지부 고시</a>)으로 우리 집 가구원 수에 맞춰 계산한 <b>대략</b>의 금액이에요. 실제 심사는 소득인정액이나 건강보험료로 해요.</p>
       <p><b>신청 전 확인</b> 소득·거주·신청기한은 바뀔 수 있어요. 신청하기 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p>
       <p><b>기준일</b> 2026-12-03 기준. 전국 공통 ${D.national.length}개 규칙을 담았고, 지역 혜택은 고른 시·도 자료를 불러와요. 부산은 직접 확인한 자료, 서울은 대부분 직접 확인했고, 나머지는 복지로 자동수집 자료예요. 카드마다 확인 정도를 따로 표시해요.</p>
-      <p><b>2027 개편안</b> 점선 카드는 발표된 안이에요. 확정되기 전이라 달라질 수 있어요.</p>
+      <p><b>곧 바뀌는 정책</b> 아직 확정되지 않았거나 시작 전인 정책은 결과 화면의 “곧 바뀌는 정책”에 따로 모았어요. 확정되기 전이라 달라질 수 있고, “받을 수 있어요” 개수·금액에는 넣지 않아요.</p>
     </div>
-    <button class="linkbtn" style="margin-top:12px" data-act="reset">처음부터 다시 입력하기</button></div></section>`;
+    <button class="linkbtn" style="margin-top:12px" data-act="reset">설문 다시 하기 (내 신청 기록은 남아요)</button></div></section>`;
 }
 
 function applyRow(r) {
@@ -775,6 +904,26 @@ function applyHow(r) {
 }
 const lkHost = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 const linkOf = r => (window.DWB_LINKS || {})[(r.구군 || '전국') + '|' + r.혜택명] || null;
+
+function futureDetail(r, c) {
+  const birth = c && c.birth, fit = futureFit(r, birth, c && c.born, birth ? addYears(birth, 13) : null), conf = r.정책단계 === '확정·시행 예정';
+  const left = Array.isArray(r.법안진행) && r.법안진행.length ? r.법안진행.filter(x => x[1] !== 'done').map(x => x[0]) : [];
+  const leftTxt = left.length ? `국회에서 <b>${left.map(esc).join(' → ')}</b> 단계가 남았어요. 다 거치면 법이 확정돼요.`
+    : conf ? `정해진 시작 날짜(${esc((r.적용출생일_시작 || '').replace(/-/g, '.'))})가 오면 시작돼요.`
+    : r.정책단계 === '정부 발표안' ? '세부 기준(대상·금액·시작일)이 아직 발표되지 않았어요.'
+    : r.정책단계 === '법안 논의 중' ? '법안이 국회를 통과해야 해요.' : '단가·세부 기준이 고시되면 정해져요.';
+  const lawDep = Array.isArray(r.법안진행) && r.법안진행.length;
+  return `<div class="dsec fdet"><h3>이 정책은 지금 어디쯤인가요?</h3>
+    <div class="fstage ${stageBadge(r).c}"><b>${esc(r.정책단계)}</b>${esc(r.정책단계_설명 || '')}</div>
+    ${stepper(r)}${lawDep ? `<p class="sm">${esc(r.법안진행_출처 || '')}</p>` : ''}
+    <p><b>남은 것</b> ${leftTxt}</p>
+    ${startTxt(r) ? `<p><b>예상 적용</b> ${esc(startTxt(r))}${conf ? '' : ' · 확정 전이라 달라질 수 있어요'}</p>` : ''}
+    <div class="fit ${fit.k}"><b>우리 아이 해당 가능성</b>${esc(fit.txt)}</div>
+    ${r.바뀌는것 ? `<div class="repl"><b>바뀌는 것</b>${esc(r.바뀌는것)}</div>` : ''}
+    <div class="lawnote"><b>예산과 법은 달라요</b>${esc(LAW_NOTE)}</div>
+    ${r.신뢰도 === '보도' ? '<p class="sm"><span class="lab press">[언론보도 근거]</span> 공식 자료를 찾지 못해 언론 보도를 바탕으로 정리했어요.</p>' : ''}</div>`;
+}
+
 function screenDetail(id) {
   const r = BY[id];
   if (!r) return `<section class="screen">${topBar('혜택 상세')}<div class="pad">${empty('혜택을 찾을 수 없어요', '목록으로 돌아가 다시 골라 주세요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}</div></section>`;
@@ -800,14 +949,18 @@ function screenDetail(id) {
       ${ev.excl.length ? `<h3 style="margin-top:12px">이런 경우는 받지 못하거나 덜 받아요</h3><ul class="excl">${ev.excl.map(x => `<li>${esc(plain(x))}</li>`).join('')}</ul>` : ''}
       <p class="sm" style="margin-top:8px">내 답: <a href="#/me">내 정보</a>에서 바꿀 수 있어요.</p></div>` : '';
   const sib = [...D.national, ...ALLLOCAL].filter(x => x !== r && x.혜택명 === r.혜택명 && (x.구군 || '') === (r.구군 || ''));
-  const oldHtml = sib.length ? `<details class="oldv"><summary>예전 기준 보기 (${sib.length})</summary>${sib.map(x => `<a href="#/detail/${x._id}"><b>${nowRow(x) ? '지금도 적용돼요' : (x.적용출생일_끝 && d(x.적용출생일_끝) < TODAY ? '지난 기준' : '앞으로 적용될 기준')}</b>${esc(x.버전 || '기본')} · ${esc(amountOf(x))}</a>`).join('')}</details>` : '';
+  const oldHtml = sib.length ? `<details class="oldv"><summary>예전 기준 보기 (${sib.length})</summary>${sib.map(x => `<a href="#/detail/${x._id}"><b>${nowRow(x) ? '지금도 적용돼요' : (x.적용출생일_끝 && d(x.적용출생일_끝) < TODAY ? '지난 기준' : '앞으로 적용될 기준')}</b>${esc(x.버전 || '기본')} · ${esc(x.금액_헤드라인 || amountOf(x))}</a>`).join('')}</details>` : '';
+  const fut = isFuture(r) ? futureDetail(r, c) : '';
   const oldNote = !nowRow(r) && r.적용출생일_끝 && d(r.적용출생일_끝) < TODAY ? '<div class="notice" style="margin:10px 16px 0">이 기준은 지금은 쓰지 않는 <b>예전 기준</b>이에요.</div>' : '';
   return `<section class="screen">${topBar(nameOf(r))}
-    ${oldNote}<div class="d-head"><div class="d-scope"><span class="sc">${esc(scopeOf(r))}</span>${r.버전 ? `<span>${esc(r.버전)}</span>` : ''}${plan ? '<span class="lab plan">발표안 · 확정 전</span>' : ''}</div>
+    ${oldNote}<div class="d-head"><div class="d-scope"><span class="sc">${esc(scopeOf(r))}</span>${r.버전 ? `<span>${esc(r.버전)}</span>` : ''}${fut ? `<span class="fbadge ${stageBadge(r).c}">${stageBadge(r).t}</span>` : plan ? '<span class="lab plan">발표안 · 확정 전</span>' : ''}</div>
       <h1 class="d-name" tabindex="-1">${esc(nameOf(r))}</h1></div>
-    <div class="d-amt ${plan ? 'plan' : ''}"><div class="k">${typeOf(r) ? typeChip(r) + ' ' : ''}${typeOf(r) && !['현금', '바우처·포인트'].includes(typeOf(r)) ? '받는 것' : '받을 수 있는 금액'}</div><div class="v ${amt.length > 40 ? 'long' : ''}">${esc(amt)}</div>
+    <div class="d-amt ${plan ? 'plan' : ''}"><div class="k">${typeOf(r) ? typeChip(r) + ' ' : ''}${typeOf(r) && !['현금', '바우처·포인트'].includes(typeOf(r)) ? '받는 것' : '받을 수 있는 금액'}</div>${r.금액_헤드라인 || wageRule(r) ? amtBlock(r).replace('class="amt-h"', 'class="amt-h big"') : `<div class="v ${amt.length > 40 ? 'long' : ''}">${esc(plain(amt))}</div>`}
+      ${r.금액 && (r.금액_헤드라인 || wageRule(r)) ? `<details class="amt-more"><summary>자세히 보기 (원문)</summary><p>${esc(plain(r.금액))}</p></details>` : ''}
       ${plan ? '<p class="sm" style="margin-top:8px;font-size:14px;color:var(--sub)">발표된 안이에요. 확정되기 전이라 달라질 수 있어요.</p>' : ''}</div>
-    ${cmp}
+    ${fut}
+    ${fut ? cmp.replace(/(<div class="cmp-head[^>]*>)([^<]*)(<\/div>)/, (m, a, t, z) => a + t + ' (확정되면)' + z) : cmp}
+    ${wageSection(r)}
     ${incSection(r)}
     <div class="dsec"><h3>누가 받나요?</h3>${who.length ? who.map(x => `<p>${esc(plain(x))}</p>`).join('') : '<p>대상은 담당 기관에 확인해 주세요.</p>'}</div>
     <div class="dsec"><h3>신청기한</h3><p>${esc(r.신청기한 || '정해진 기한이 따로 적혀 있지 않아요. 담당 기관에 확인해 주세요.')}</p>${dlHtml}</div>
@@ -820,7 +973,7 @@ function screenDetail(id) {
       ${src ? `<a class="src" href="${esc(src.url)}" target="_blank" rel="noopener">출처 보기 · ${esc(src.host)} ›</a>` : ''}
       <div style="margin-top:4px">돈워리 베이비해피는 민간 서비스예요. 신청 전에 꼭 담당 기관에서 확인해 주세요.</div></div>
     <div class="spacer"></div>
-    <div class="dcta">${applyRow(r)}${lk ? `<a class="btn" href="${esc(lk.u)}" target="_blank" rel="noopener">신청하러 가기</a>
+    <div class="dcta">${fut ? '' : applyRow(r)}${lk && !fut ? `<a class="btn" href="${esc(lk.u)}" target="_blank" rel="noopener">신청하러 가기</a>
       <div class="btn-note">${esc(lkHost(lk.u))}에서 새 탭으로 열려요 · ${esc(lk.k)} · ${esc((lk.d || '').replace(/-/g, '.'))} 확인</div>` : ''}</div>
   </section>`;
 }
@@ -1198,6 +1351,128 @@ document.addEventListener('change', e => {
   }
 });
 
+/* ---------- v10: 큰 금액 + 칩 · 월급 연동 급여 계산 ---------- */
+const MAN = 10000;
+const moneyTxt = v => v % MAN === 0 ? (v / MAN).toLocaleString() + '만원' : v < 1e6 ? Math.round(v).toLocaleString() + '원' : '약 ' + Math.round(v / MAN).toLocaleString() + '만원';
+const WAGE_IDS = ['PARENTAL_LEAVE', 'MATERNITY_LEAVE', 'PATERNITY_LEAVE', 'REDUCED_HOURS', 'FERT_LEAVE_PAY'];
+/* 지금 쓰는 기준만 계산해요 (예전 기준은 null). 값은 data-pipeline 확인본과 고용노동부 자료 */
+function wageRule(r) {
+  const v = r.버전 || '', n = r.혜택명 || '';
+  switch (r.혜택ID) {
+    case 'PARENTAL_LEAVE':
+      if (/6\+6 부모함께/.test(n)) return { k: '66', who: ['mom', 'dad'] };
+      if (/배우자 임신 중/.test(n)) return { k: 'leave12', who: ['dad'] };
+      if (/2025 개편/.test(n)) return { k: 'leave12', who: ['mom', 'dad'] };
+      return null;
+    case 'MATERNITY_LEAVE': return /^2026/.test(v) ? { k: 'mat', who: ['mom'] } : null;
+    case 'PATERNITY_LEAVE': return /^2025-02-23/.test(v) ? { k: 'pat', who: ['dad'] } : null;
+    case 'REDUCED_HOURS': return /^2026/.test(v) ? { k: 'red', who: ['mom', 'dad'] } : null;
+    case 'FERT_LEAVE_PAY': return /^2026/.test(v) ? { k: 'fert', who: ['mom', 'dad'] } : null;
+  }
+  return null;
+}
+const WHO_TXT = { mom: '엄마', dad: '아빠' };
+const salOf = (S, who) => { const v = who === 'mom' ? S.salM : S.salD; return v !== '' && v != null && v !== '?' && !isNaN(+v) && +v > 0 ? Math.round(+v * MAN) : 0; };
+/* 고용보험 가입 여부: 내가 엄마/아빠 중 누구인지(role)로 본인·배우자 답을 나눠요. 모르면 '?' */
+function insOf(S, who) {
+  if (S.role !== 'mom' && S.role !== 'dad') return '?';
+  const me = S.empMe, sp = S.empSp === 'none' ? 'n' : S.empSp, v = S.role === who ? me : sp;
+  return v === 'y' || v === 'n' ? v : '?';
+}
+let RH_AFTER = 30;   // 근로시간 단축 후 주 근로시간 (화면에서만 바꿔 봐요, 저장 안 함)
+const isSingleParent = S => Array.isArray(S.hh) && S.hh.includes('single_parent');
+const BIZ_DAY_CAP = 84210;   // 배우자·난임 휴가급여 1일 상한 (고용노동부 2026.9.17 보도자료)
+const MAT_CAP = 2200000;     // 출산전후휴가급여 30일 상한 2026 (고용노동부고시 제2026-67호)
+/* 월급(원) → 기간별 지급액. seg: {lab, n(개월 수), pay(원), lump(합계로 표시)} */
+function wageSegs(k, w, S) {
+  const mk = (a, b, pay) => ({ lab: a === b ? `${a}개월` : `${a}~${b}개월`, n: b - a + 1, pay: Math.round(pay) });
+  if (k === 'leave12') return [mk(1, 3, Math.min((isSingleParent(S) ? 300 : 250) * MAN, w)), mk(4, 6, Math.min(200 * MAN, w)), mk(7, 12, Math.min(160 * MAN, w * .8))];
+  if (k === '66') {
+    const caps = [250, 250, 300, 350, 400, 450], segs = [];
+    caps.forEach((c, i) => { const p = Math.round(Math.min(c * MAN, w)), l = segs[segs.length - 1]; if (l && l.pay === p) { l.n++; l.to = i + 1; } else segs.push({ from: i + 1, to: i + 1, n: 1, pay: p }); });
+    return segs.map(s => ({ lab: s.from === s.to ? `${s.from}개월` : `${s.from}~${s.to}개월`, n: s.n, pay: s.pay }));
+  }
+  if (k === 'mat') { const m = Math.round(Math.min(w, MAT_CAP)); return [{ lab: '30일(1개월분)', n: S.twin === 'y' ? 4 : 3, pay: m, per: true }]; }
+  if (k === 'pat') return [{ lab: '20일', n: 1, pay: Math.round(Math.min(w / 30, BIZ_DAY_CAP) * 20), lump: true }];
+  if (k === 'fert') return [{ lab: '2일', n: 1, pay: Math.round(Math.min(w / 30, BIZ_DAY_CAP) * 2), lump: true }];
+  if (k === 'red') {
+    const before = 40, cut = before - RH_AFTER, f = Math.min(10, cut), rest = cut - f;
+    const pay = Math.min(w * f / before, 250 * MAN * f / before) + Math.min(w * .8 * rest / before, 160 * MAN * rest / before);
+    return [{ lab: `주 ${before}→${RH_AFTER}시간`, n: 1, pay: Math.round(pay), monthly: true, after: Math.round(w * RH_AFTER / before) }];
+  }
+  return [];
+}
+const segTotal = segs => segs.reduce((a, s) => a + (s.lump || s.monthly ? s.pay : s.pay * s.n), 0);
+const matAlt = (segs, S) => { const p = segs[0].pay; return S.twin === 'y' ? Math.round(p * 1.5) : p; };   // 대기업: 앞 60일(다태아 75일)은 회사, 나머지만 고용보험
+function wageCapsText(k, S) {
+  switch (k) {
+    case 'leave12': return `1~3개월 월급의 100%(최대 월 ${isSingleParent(S) ? 300 : 250}만원) · 4~6개월 100%(최대 월 200만원) · 7개월~ 80%(최대 월 160만원)`;
+    case '66': return '첫 6개월 월급의 100% · 월별 최대 250·250·300·350·400·450만원';
+    case 'mat': return '월급의 100% · 30일 최대 220만원 (90일 최대 660만원)';
+    case 'pat': return '월급의 100% · 20일 합계 최대 약 168만원 (하루 최대 84,210원)';
+    case 'fert': return '월급의 100% · 하루 최대 84,210원 (최초 2일)';
+    case 'red': return '단축한 시간만큼, 처음 10시간은 월급의 100%(최대 월 250만원×10÷단축 전 시간), 나머지는 80%(최대 월 160만원×나머지÷단축 전 시간)';
+  }
+  return '';
+}
+const WAGE_HEAD = { leave12: '12개월', '66': '6개월', mat: null, pat: '20일', fert: '2일', red: '월' };
+function wageResult(r, S) {   // 카드·상세 공용: [{who, state:'n'|'nosal'|'ok', segs, total}]
+  const rule = wageRule(r); if (!rule) return null;
+  return { rule, rows: rule.who.map(who => {
+    const ins = insOf(S, who), w = salOf(S, who);
+    if (ins === 'n') return { who, state: 'n' };
+    if (!w) return { who, state: 'nosal', ins };
+    const segs = wageSegs(rule.k, w, S); return { who, state: 'ok', ins, w, segs, total: segTotal(segs) };
+  }) };
+}
+function wageCard(r) {   // 카드 큰 금액 바꾸기: 월급을 알면 내 금액, 모르면 null(원래 헤드라인) + 버튼 글
+  const rule = wageRule(r); if (!rule) return null;
+  if (!STATE) return null;
+  const res = wageResult(r, STATE), ok = res.rows.filter(x => x.state === 'ok');
+  if (!ok.length) return { cta: '내 월급 넣고 계산하기 ›' };
+  const k = rule.k, a = ok[0], t = a.total;
+  const head = k === 'mat' ? `${WHO_TXT[a.who]} 90일 ${moneyTxt(a.segs[0].pay * a.segs[0].n)}` : k === 'red' ? `${WHO_TXT[a.who]} 월 약 ${moneyTxt(a.total)} 지급` : `${WHO_TXT[a.who]} ${WAGE_HEAD[k]} ${moneyTxt(t)}`;
+  const chips = a.segs.length > 1 ? a.segs.map(s => `${s.lab} 월 ${(s.pay / MAN).toLocaleString(undefined, { maximumFractionDigits: 0 })}만`) : [];
+  ok.slice(1).forEach(b => chips.push(`${WHO_TXT[b.who]} ${k === 'red' ? '월 ' : ''}${moneyTxt(b.total)}`));
+  return { head, chips: chips.slice(0, 4), cta: '' };
+}
+const chipsOf = r => Array.isArray(r.금액_칩) ? r.금액_칩 : [];
+function amtBlock(r, o = {}) {
+  const w = wageCard(r), hl = r.금액_헤드라인;
+  const head = w && w.head ? w.head : (hl || amountOf(r));
+  const chips = w && w.head ? w.chips : chipsOf(r);
+  const cls = hl || (w && w.head) ? 'amt-h' : 'amt';
+  return `<div class="${cls}">${esc(plain(head))}</div>${chips.length ? `<div class="achips">${chips.map(c => `<span>${esc(plain(c))}</span>`).join('')}</div>` : ''}${w && w.cta ? `<div class="wcta">${esc(w.cta)}</div>` : ''}`;
+}
+function barsHtml(segs, k) {
+  const mx = Math.max(...segs.map(s => s.pay), 1);
+  return `<div class="wbars">${segs.map(s => {
+    const per = s.lump ? `합계 ${moneyTxt(s.pay)}` : s.monthly ? `월 ${moneyTxt(s.pay)}` : `월 ${moneyTxt(s.pay)}`;
+    return `<div class="wb"><span class="wl">${esc(s.lab)}</span><span class="wt"><i style="width:${Math.max(6, Math.round(s.pay / mx * 100))}%"></i></span><b>${per}</b></div>`;
+  }).join('')}</div>`;
+}
+function wageSection(r) {
+  const rule = wageRule(r); if (!rule || !STATE) return '';
+  const S = STATE, res = wageResult(r, S), k = rule.k;
+  const redSel = k === 'red' ? `<p class="sm wsel"><label>단축 후 주 근로시간(단축 전 주 40시간 가정) <select data-rhafter>${[15, 20, 25, 30, 35].map(x => `<option value="${x}" ${RH_AFTER === x ? 'selected' : ''}>주 ${x}시간</option>`).join('')}</select></label></p>` : '';
+  const body = res.rows.map(x => {
+    const nm = WHO_TXT[x.who];
+    if (x.state === 'n') return `<div class="wp"><h4>${nm}</h4><p class="sm">${nm}는 고용보험에 가입하지 않았다고 답하셨어요. 이 급여는 고용보험에 가입한 분만 받아요.</p></div>`;
+    if (x.state === 'nosal') return `<div class="wp"><h4>${nm}</h4><p><b>${esc(wageCapsText(k, S))}</b></p>${x.ins === '?' ? '<p class="sm">고용보험 가입 여부를 아직 몰라요. <a href="#/edit/empMe">답하기</a></p>' : ''}<a class="btn sm" href="#/edit/sal">내 월급 넣고 계산하기</a></div>`;
+    let tot;
+    if (k === 'mat') { const p = x.segs[0].pay, n = x.segs[0].n; tot = `<p class="wtot">중소기업 등(우선지원대상기업)은 <b>${n}번 모두 지급, 합계 ${moneyTxt(p * n)}</b><br>그 밖의 기업은 회사가 앞 ${S.twin === 'y' ? 75 : 60}일을 주고, 고용보험이 나머지 <b>${moneyTxt(matAlt(x.segs, S))}</b>을 줘요</p>`; }
+    else if (k === 'red') tot = `<p class="wtot">단축 급여 <b>월 ${moneyTxt(x.segs[0].pay)}</b> + 단축 후 월급 약 ${moneyTxt(x.segs[0].after)} (회사 지급, 월급이 시간에 비례한다고 가정)</p>`;
+    else tot = `<p class="wtot"><b>합계 ${x.total % MAN === 0 || x.total >= 1e6 ? '약 ' : ''}${moneyTxt(x.total).replace(/^약 /, '')}</b></p>`;
+    return `<div class="wp"><h4>${nm} <small>월급 ${(x.w / MAN).toLocaleString()}만원(세전) 기준</small></h4>${barsHtml(x.segs, k)}${tot}</div>`;
+  }).join('');
+  const sp = k === 'leave12' && isSingleParent(S) ? '<p class="sm">한부모라고 답하셔서 첫 3개월 상한을 월 300만원으로 계산했어요.</p>' : '';
+  const note66 = k === '66' ? '<p class="sm">6+6은 자녀 생후 18개월 안에 엄마·아빠가 모두 육아휴직을 쓸 때 첫 6개월 동안이에요. 7개월째부터는 일반 육아휴직급여(월급의 80%, 최대 월 160만원)예요.</p>' : '';
+  const noteFert = k === 'fert' ? '<p class="sm">2026-11-27부터 유급 휴가가 4일로 늘었지만, 급여 지원 일수 변경은 확인하지 못해 자료에 있는 최초 2일 기준으로 계산했어요 [확인].</p>' : '';
+  return `<div class="dsec wage"><h3>내 월급으로 계산해 보기</h3>${redSel}${body}${sp}${note66}${noteFert}
+    <p class="sm"><b>대략 계산이에요.</b> 월급(세전)을 통상임금으로 보고, 하루치는 월급÷30으로 계산해요. 실제 통상임금은 기본급+정기 수당이라 다를 수 있어요. 하한액(최저임금 등)이 있는 급여는 월급이 아주 낮을 때 더 받을 수 있어요(금액은 표시하지 않았어요).</p>
+    <p class="foot">출처: <a href="https://www.moel.go.kr/news/enews/report/enewsView.do?news_seq=19964" target="_blank" rel="noopener">고용노동부 보도자료 「배우자 지원 3종 세트」 (2026.9.17, 휴가급여 1일 상한 84,210원)</a> · <a href="https://www.moel.go.kr/info/lawinfo/instruction/view.do?bbs_seq=20260900589" target="_blank" rel="noopener">고용노동부고시 제2026-67호 출산전후휴가 급여등 상한액 고시</a> · <a href="https://www.moel.go.kr/news/enews/report/enewsView.do?news_seq=17133" target="_blank" rel="noopener">육아휴직급여 인상 보도자료 (월 상한 250만원, 6+6 월별 상한, 한부모 300만원)</a>. 육아휴직 4~12개월 상한과 근로시간 단축 상한은 이 저장소의 확인본(data-pipeline) 기준이에요. 신청 전에 <a href="https://www.work24.go.kr" target="_blank" rel="noopener">고용24</a>에서 최신 금액을 한 번 더 확인해 주세요.</p></div>`;
+}
+
 /* ---------- 라우터 ---------- */
 const view = document.getElementById('view');
 const tabs = document.getElementById('tabs');
@@ -1207,6 +1482,8 @@ function route() {
   const h = location.hash || '#/';
   const parts = h.replace(/^#\//, '').split('/');
   const head = parts[0] || 'home';
+  if (head === 'intro') return { head };
+  if (head === 'start' && !parts[1]) { resetAnswers(); location.replace('#/start/sido'); return null; }   // #/start = 새로 시작
   if (!STATE && head !== 'start') { location.replace('#/start/sido'); return null; }
   return { head, a: parts[1] };
 }
@@ -1232,6 +1509,7 @@ function render() {
   switch (rt.head) {
     case 'start': { const id = steps(DRAFT).includes(rt.a) ? rt.a : steps(DRAFT)[0]; rt.a = id; html = screenQ(id, false); break; }
     case 'edit': { const id = steps(DRAFT).includes(rt.a) ? rt.a : 'sit'; rt.a = id; html = screenQ(id, true); break; }
+    case 'intro': html = screenIntro(); break;
     case 'detail': html = screenDetail(rt.a); break;
     case 'deadline': html = screenDeadline(); break;
     case 'apps': html = screenApps(); break;
@@ -1249,11 +1527,25 @@ function render() {
   });
   view.scrollTop = dir === 'back' ? (scrollMem[h] || 0) : dir === 'none' ? prevTop : 0;
   curHash = h;
-  document.title = '돈워리 베이비해피 · ' + ({ start: '시작', edit: '정보 바꾸기', detail: '혜택 상세', deadline: '마감', apps: '내 신청', me: '내 정보' }[rt.head] || '결과');
+  document.title = '돈워리 베이비해피 · ' + ({ intro: '시작', start: '설문', edit: '정보 바꾸기', detail: '혜택 상세', deadline: '마감', apps: '내 신청', me: '내 정보' }[rt.head] || '결과');
   if (dir !== 'back' && dir !== 'none') sc.querySelector('h1[tabindex]')?.focus({ preventScroll: true });
   if (rt.head === 'start' || rt.head === 'edit') bindQ(rt);
 }
 
+/* 설문 새로 시작: 답(aihyetaek.v2)만 지우고 내 신청 기록(aihyetaek.apps.v1)은 그대로 둬요 */
+function resetAnswers() {
+  try { localStorage.removeItem(KEY); localStorage.removeItem(KEY1); } catch (er) {}
+  STATE = null; DRAFT = Object.assign({}, BLANK); CACHE = null; stack = []; curHash = null; scrollMem = {};
+}
+function screenIntro() {
+  const S = STATE; let last = '';
+  if (S) { const b = birthOf(S); last = [known(S.sido) && known(S.gu) ? S.gu : known(S.sido) ? sidoShort(S.sido) : '', b ? `${fmt(b)} ${b > TODAY ? '출산 예정' : '출생'}` : sitTxt(S)].filter(Boolean).join(' · '); }
+  return `<section class="screen intro"><div class="pad intro-in"><div class="hero"><span class="wm big"><b>‘돈’</b>워리 <b class="bb">B</b>ㅔ이비 해피</span><span class="tag">민간 서비스 · 정부와 무관</span></div>
+    <h1 class="q" tabindex="-1">우리 아이 출생일만 알려 주세요.<br>받을 수 있는 혜택을 한 번에 찾아 드려요.</h1>
+    <p class="qs">임신·출산·육아 혜택을 내 조건에 맞춰 보여 드려요. 질문은 1~2분이면 끝나요.</p>
+    <div class="stack intro-btns"><button class="btn big" data-act="intro-start" type="button">설문으로 시작하기</button>
+    ${S ? `<button class="btn ghost" data-act="intro-last" type="button">지난 답으로 바로 보기</button><p class="meta" style="text-align:center">지난 답: ${esc(last)}</p>` : ''}</div></div></section>`;
+}
 function go(hash) { location.hash = hash; }
 function back() { if (stack.length > 1) history.back(); else go('#/'); }
 const validDate = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= MIN_DATE && v <= MAX_DATE && !isNaN(new Date(v + 'T00:00:00'));
@@ -1325,6 +1617,16 @@ function bindQ(rt) {
     });
     nextBtn.onclick = () => { if (!nextBtn.disabled) { setAns('birth', inp.value); advance(id, edit); } };
   }
+  // 월급 입력 (엄마·아빠, 선택)
+  const salm = view.querySelector('#salm');
+  if (salm) {
+    const sald = view.querySelector('#sald'), nb = view.querySelector('#salnext'), msg = view.querySelector('#salmsg');
+    const okv = v => v !== '' && !isNaN(+v) && +v > 0 && +v <= 9999;
+    const upd = () => { const bad = [salm.value, sald.value].some(v => v !== '' && !okv(v)); nb.disabled = !(okv(salm.value) || okv(sald.value)) || bad; msg.classList.toggle('err', bad); if (bad) msg.textContent = '1~9999만원 사이로 넣어 주세요.'; };
+    salm.addEventListener('input', upd); sald.addEventListener('input', upd); upd();
+    nb.onclick = () => { if (nb.disabled) return; DRAFT.salM = okv(salm.value) ? String(+salm.value) : ''; DRAFT.salD = okv(sald.value) ? String(+sald.value) : ''; setAns('salM', DRAFT.salM); advance(id, edit); };
+    view.querySelector('#salskip').onclick = () => { DRAFT.salD = '?'; setAns('salM', '?'); advance(id, edit); };
+  }
   // 소득 직접 입력 (월 또는 연)
   const hhn = view.querySelector('#hhn');
   if (hhn) {
@@ -1344,15 +1646,24 @@ function bindQ(rt) {
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-act],[data-scroll]'); if (!t) return;
   if (t.dataset.act === 'back') back();
+  else if (t.dataset.act === 'watch') { WATCH.on = !WATCH.on; if (WATCH.on) ackWatch(); else saveWatch(); render(); }
+  else if (t.dataset.act === 'watch-ok') { ackWatch(); render(); }
   else if (t.dataset.act === 'more') { document.getElementById(t.dataset.target).hidden = false; t.remove(); }
   else if (t.dataset.act === 'reset') {
-    if (confirm('저장된 정보를 지우고 처음부터 다시 입력할까요?')) {
-      try { localStorage.removeItem(KEY); localStorage.removeItem(KEY1); } catch (er) {}
-      STATE = null; DRAFT = Object.assign({}, BLANK); CACHE = null; stack = []; curHash = null; location.hash = '#/start/sido';
-    }
-  } else if (t.dataset.scroll) {
+    if (confirm('지금까지의 답을 지우고 설문을 처음부터 다시 할까요?\n\n내 신청 기록은 그대로 남아요.')) { resetAnswers(); location.hash = '#/start/sido'; }
+  } else if (t.dataset.act === 'intro-start') {
+    if (!STATE || confirm('지난 답을 지우고 새로 시작할까요?\n\n내 신청 기록은 그대로 남아요.')) { if (STATE) resetAnswers(); location.hash = '#/start/sido'; }
+  } else if (t.dataset.act === 'intro-last') { location.hash = '#/'; }
+  else if (t.dataset.scroll) {
     const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 });
+document.addEventListener('change', e => { const t = e.target.closest('[data-rhafter]'); if (t) { RH_AFTER = +t.value; render(); } });
+(function boot() {   // ?new=1 → 새로 시작, 주소에 #가 없으면 첫 화면(intro)
+  const q = new URLSearchParams(location.search);
+  if (q.get('new') === '1') { resetAnswers(); q.delete('new'); const qs = q.toString(); history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + '#/start/sido'); }
+  else if (!location.hash || location.hash === '#') history.replaceState(null, '', location.pathname + location.search + '#/intro');
+})();
 window.addEventListener('hashchange', render);
+if (WATCH.on && !Object.keys(WATCH.seen).length) ackWatch();
 render();
