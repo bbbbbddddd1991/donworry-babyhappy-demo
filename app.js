@@ -20,7 +20,7 @@ function loadSido(sido) {   // 고른 시·도 파일 하나만 불러와요(한
     sc.onload = () => done(true); sc.onerror = () => done(false); document.head.appendChild(sc);
   });
 }
-const localFor = (sido, gu) => (LOADED[sido] || []).filter(r => r._sg === '_본청' || (gu && r._sg === gu));
+const localFor = (sido, gu) => (LOADED[sido] || []).filter(r => (r._sg === '_본청' || (gu && r._sg === gu)) && !dongOf(r));   // 동 단위 혜택은 빼요(구까지만)
 
 // 오늘 날짜 (?today=2026-12-02 로 바꿔서 확인할 수 있어요)
 const TODAY = (() => {
@@ -83,7 +83,7 @@ const optTxt = (k, v) => (OPT[k].find(o => String(o[0]) === String(v)) || [0, ''
 
 /* ---------- 저장 (v2, v1 정보는 옮겨 와요) ---------- */
 const KEY = 'aihyetaek.v2', KEY1 = 'aihyetaek.v1';
-const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '', onestop: '',
+const BLANK = { sido: '', gu: '', dong: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '', onestop: '',
   income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', role: '', empMe: '', empSp: '', salM: '', salD: '', hh: null, care: null, health: null, months: '' };
 function loadStore() {
   try {
@@ -251,8 +251,23 @@ function stageCheck(r, S) {
 }
 const stageOk = (r, S) => { const c = stageCheck(r, S); return !c || c.st !== 'no'; };
 
+// 동 단위 혜택: "(중2동)"처럼 특정 동 주민만 받는 것
+const DONG_RE = /\(([가-힣]+\d*동)\)\s*$/;
+const dongOf = r => { const m = nameOf(r).match(DONG_RE); if (!m) return ''; return (r.대상 || '').includes(m[1]) || /축하|선물|출생|통장|기념/.test(nameOf(r)) ? m[1] : ''; };
+const dongsOf = S => known(S.sido) && known(S.gu) ? [...new Set(localFor(S.sido, S.gu).filter(r => r._sg === S.gu).map(dongOf).filter(Boolean))].sort() : [];
 // 아이가 아직 안 태어났는지 (출산 예정일이 미래이거나, 상황이 임신 중·준비 중뿐일 때)
 const unborn = S => known(S.birth) ? d(S.birth) > TODAY : sitKnown(S) && !['born', 'raising'].some(k => hasSit(S, k));
+// 혜택의 아이 대상 나이 → [최소 개월, 최대 개월] (엄마 나이·난임 조건은 빼요)
+function kidAgeRange(r) {
+  const nm = nameOf(r).match(/(\d+)\s*~\s*(\d+)\s*세/), t = (r.조건_나이 || '').trim() || (nm ? `만 ${nm[1]}~${nm[2]}세` : '');
+  if (!t || /여성|산모|부모|본인|엄마|아빠|부부|임산부|신청인/.test(t) || (r.조건_난임시술 || '').trim()) return null;
+  let m;
+  if ((m = t.match(/(\d+)\s*~\s*(\d+)\s*개월/))) return [+m[1], +m[2]];
+  if ((m = t.match(/만?\s*(\d+)\s*~\s*(\d+)\s*세/))) return [+m[1] * 12, (+m[2] + 1) * 12 - 1];
+  if ((m = t.match(/(\d+)\s*개월\s*(이하|미만)/))) return [0, m[2] === '미만' ? +m[1] - 1 : +m[1]];
+  if ((m = t.match(/만?\s*(\d+)\s*세\s*(이하|미만)/))) return [0, m[2] === '미만' ? +m[1] * 12 - 1 : (+m[1] + 1) * 12 - 1];
+  return null;
+}
 function evaluate(r, S) {
   const checks = [], blank = [];
   const any = ['조건_단계', '조건_소득상한', '조건_가구', '조건_고용보험', '조건_거주개월', '조건_난임시술', '조건_나이', '제외되는경우'].some(k => (r[k] || '').trim());
@@ -284,22 +299,24 @@ function evaluate(r, S) {
     const hhKnown = Array.isArray(S.hh) && S.hh.length && !S.hh.includes('?');
     const mine = new Set((hhKnown ? S.hh : []).map(x => HH_TOKEN[x]).filter(Boolean));
     const ord = +S.order || 0;
+    let assumed = false;
     const st = hreq.map(t => {
       if (mine.has(t)) return 'ok';
       if (t === '다자녀') return ord >= 3 ? 'ok' : (ord === 2 || S.twin === 'y' || !ord) ? 'unk' : 'no';
       if (t === '다태아') return S.twin === 'y' ? 'ok' : S.twin === 'n' ? 'no' : 'unk';
-      if (t === '저소득') return mine.has('기초생활') ? 'ok' : known(S.income) ? (+S.income <= 100 ? 'ok' : +S.income >= 999 ? 'no' : 'unk') : 'unk';
+      if (t === '저소득') return mine.has('기초생활') ? 'ok' : known(S.income) ? (+S.income <= 100 ? 'ok' : +S.income >= 999 ? 'no' : 'unk') : (assumed = true, 'no');
       if (t === '조부모돌봄' || t === '돌봄서비스이용') {
         const cv = Array.isArray(S.care) && S.care.length && !S.care.includes('?') ? S.care : null, want = t === '조부모돌봄' ? 'grand' : 'service';
         return !cv ? 'unk' : cv.includes(want) ? 'ok' : 'no';
       }
       if (t === '맞벌이') return S.dual === 'dual' ? 'ok' : (S.dual === 'single' || S.dual === 'none') ? 'no' : 'unk';
-      return hhKnown ? 'no' : 'unk';
+      if (!hhKnown) assumed = true;
+      return 'no';
     });
     const s = st.includes('ok') ? 'ok' : st.includes('unk') ? 'unk' : 'no';
     const careOnly = hreq.every(t => t === '조부모돌봄' || t === '돌봄서비스이용');
     if (careOnly) { const g = hreq[0] === '조부모돌봄'; push({ k: '돌봄', st: s, txt: s === 'ok' ? (g ? '조부모·친척이 돌보는 경우에 해당해요' : '돌봄 서비스를 쓰는 경우에 해당해요') : s === 'no' ? (g ? '조부모·친척이 아이를 돌볼 때 받는 혜택이에요' : '돌봄 서비스(아이돌보미 등)를 쓸 때 받는 혜택이에요') : (g ? '조부모·친척이 돌볼 때 받는 혜택이에요. 돌봄 방법을 몰라 확인이 필요해요' : '돌봄 서비스를 쓸 때 받는 혜택이에요. 돌봄 방법을 몰라 확인이 필요해요') }); }
-    else push({ k: '가구', st: s, txt: s === 'ok' ? `해당 가구(${hreq.join('·')})예요` : s === 'no' ? `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요 (내 답: ${hhKnown ? (S.hh.includes('none') ? '해당 없음' : S.hh.map(x => optTxt('hh', x)).join('·')) : '쌍둥이 여부 등'})` : `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요. 우리 집이 해당하는지 확인이 필요해요` });
+    else push({ k: '가구', st: s, txt: s === 'ok' ? `해당 가구(${hreq.join('·')})예요` : s === 'no' && assumed && !hhKnown ? `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요. 해당하면 내 정보의 ‘우리 집에 해당하는 것’에서 골라 주세요` : s === 'no' ? `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요 (내 답: ${hhKnown ? (S.hh.includes('none') ? '해당 없음' : S.hh.map(x => optTxt('hh', x)).join('·')) : '쌍둥이 여부 등'})` : `${hreq.map(t => HH_LAB[t] || t).join(' · ')} 대상이에요. 우리 집이 해당하는지 확인이 필요해요` });
   }
   // 고용보험
   const ev = (r.조건_고용보험 || '').trim();
@@ -324,6 +341,10 @@ function evaluate(r, S) {
     else if (rng[1] < N) push({ k: '거주', st: 'no', txt });
     else push({ k: '거주', st: 'unk', txt: `${txt}. 내 거주 기간(${optTxt('months', S.months)})으로는 확인이 필요해요` });
   }
+  // 동
+  const dg = '';
+  if (dg) push(!known(S.dong) ? { k: '동', st: 'no', txt: `${dg} 주민만 받는 혜택이에요. ${dg}에 사시면 내 정보의 ‘사는 동’에서 골라 주세요` }
+    : S.dong === dg ? { k: '동', st: 'ok', txt: `${dg}에 살아요` } : { k: '동', st: 'no', txt: `${dg} 주민만 받는 혜택이에요` });
   // 아기·임신 건강 상태 (미숙아·선천성이상아·고위험 임산부만 받는 혜택)
   const nm = nameOf(r), wP = /미숙아|이른둥이|조산아|저체중/.test(nm), wC = /선천성\s*이상아/.test(nm), wH = /고위험\s*임산부/.test(nm);
   if (wP || wC || wH) {
@@ -344,13 +365,13 @@ function evaluate(r, S) {
       : itoks.includes(mine) ? { k: '시술', st: 'ok', txt: `내 시술(${INF_LABEL[mine]})이 대상이에요` }
       : { k: '시술', st: 'no', txt: `${names}만 대상이에요 (내 시술: ${INF_LABEL[mine]})` });
   }
-  // 돌봄 지원: 대상 연령(개월)이 적혀 있으면 내 아이 월령과 비교해요
-  if (careKind(r) && (r.조건_나이 || '').trim() && birthOf(S) && birthOf(S) <= TODAY) {
+  // 아이 나이: 대상 연령(개월·만 나이)이 적혀 있으면 내 아이 나이와 비교해요
+  const ar = kidAgeRange(r);
+  if (ar && birthOf(S) && birthOf(S) <= TODAY) {
     const b0 = birthOf(S), mo = (TODAY.getFullYear() - b0.getFullYear()) * 12 + TODAY.getMonth() - b0.getMonth() - (TODAY.getDate() < b0.getDate() ? 1 : 0);
-    const m = r.조건_나이.match(/(\d+)\s*~\s*(\d+)\s*개월/), m2 = r.조건_나이.match(/(\d+)\s*개월\s*(이하|미만)/);
-    const lo = m ? +m[1] : 0, hi = m ? +m[2] : m2 ? (m2[2] === '미만' ? +m2[1] - 1 : +m2[1]) : null;
-    if (hi != null && mo > hi) push({ k: '나이', st: 'no', txt: `대상 연령(${r.조건_나이.trim()})을 지났어요 (내 아이 약 ${mo}개월)` });
-    else if (mo < lo) push({ k: '나이', st: 'unk', txt: `아이가 ${lo}개월이 되면 받을 수 있어요 (지금 약 ${mo}개월)` });
+    const [lo, hi] = ar, ageTxt = mo < 24 ? `약 ${mo}개월` : `만 ${Math.floor(mo / 12)}세`;
+    if (hi != null && mo > hi) push({ k: '나이', st: 'no', txt: `대상 연령(${(r.조건_나이 || '').trim() || '만 ' + Math.floor(lo / 12) + '~' + Math.floor(hi / 12) + '세'})을 지났어요 (내 아이 ${ageTxt})` });
+    else if (mo < lo) { const when = addMonths(b0, lo); push({ k: '나이', st: 'no', soon: true, txt: `아직 나이가 안 됐어요. ${lo % 12 ? lo + '개월' : '만 ' + lo / 12 + '세'}가 되는 ${when.getFullYear()}년 ${when.getMonth() + 1}월쯤부터 받아요 (지금 ${ageTxt})` }); }
   }
   // 나이·혼인 (참고)
   if ((r.조건_나이 || '').trim()) {
@@ -615,7 +636,7 @@ const gotBtn = r => `<button class="gotbtn" type="button" data-act="got" data-k=
 const itemHtml = it => `<div class="cw">${itemCore(it)}${STATE && STATE.onestop === 'n' ? '' : osTag(it.r)}${gotBtn(it.r)}</div>`;
 /* ---------- 가화만사성 필름 촬영 (우리 광고, 설문 값은 밖으로 안 보내요) ---------- */
 const PHOTO = {
-  kakao: '',   // 카카오채널 주소 (예: https://pf.kakao.com/_xxxx/chat) — 작가님께 받으면 넣기
+  kakao: 'https://pf.kakao.com/_MxoxosG/chat',   // 가화만사성 필름 카카오톡 채널 (@가화만사성필름)
   off: 50000, code: 'DONWORRY50',
   sidos: ['부산광역시', '울산광역시', '경상남도'],
 };
@@ -719,6 +740,7 @@ function bandOf(p) { return BANDS.find(b => p <= b) || 999; }
 function questionOf(id) {
   switch (id) {
     case 'sido': return { t: '어느 지역에 사세요?', s: '부산·서울은 직접 확인한 자료가 많아요. 그 밖의 지역은 복지로 자료를 자동으로 모은 거라 구청 안내로 한 번 더 확인해 주세요.', b: `<div class="grid2">${SIDOS.map(x => `<button class="opt" data-k="sido" data-v="${x}" aria-pressed="${pressed('sido', x)}">${x === READY_SIDO ? x.replace('광역시', '') : x}<span class="chk"></span></button>`).join('')}</div>${unkBtn('sido')}` };
+    case 'dong': { const ds = dongsOf(DRAFT); return { t: '어느 동에 사세요?', s: '이 구에는 특정 동 주민만 받는 혜택이 있어요(축하 선물·통장 등). 목록에 없으면 “그 밖의 동”을 골라 주세요.', b: `<div class="grid2">${ds.map(g => `<button class="opt" data-k="dong" data-v="${esc(g)}" aria-pressed="${pressed('dong', g)}">${esc(g)}<span class="chk"></span></button>`).join('')}<button class="opt" data-k="dong" data-v="other" aria-pressed="${pressed('dong', 'other')}">그 밖의 동<span class="chk"></span></button></div>${unkBtn('dong')}` }; }
     case 'gu': return { t: '어느 시·군·구에 사세요?', s: '구마다 받는 지원이 달라요.', b: `<div class="grid2">${gusOf(DRAFT.sido).map(g => `<button class="opt" data-k="gu" data-v="${esc(g)}" aria-pressed="${pressed('gu', g)}">${esc(g)}<span class="chk"></span></button>`).join('')}</div>${unkBtn('gu')}` };
     case 'sit': return { t: '지금 어떤 상황이세요?', s: '해당하는 걸 모두 골라 주세요.', b: multis('sit'), multi: 'sit' };
     case 'infStage': return { t: '지금 어떤 난임 시술을 하세요?', s: '시술마다 지원 금액과 횟수가 달라요.', b: singles('infStage', true) };
@@ -768,7 +790,7 @@ function screenQ(id, edit) {
 }
 
 /* ---------- 화면 ---------- */
-const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
+const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', dong: '사는 동', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
   birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', onestop: '출생신고 때 같이 신청', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', health: '아기·임신 건강 상태', months: '지금 주소에 산 기간' };
 function ansText(k) {
   if (k === 'sal') return answered('sal') ? (DRAFT.salM === '?' && DRAFT.salD === '?' ? '잘 모르겠어요' : (() => { const a = [salOk(DRAFT.salM) ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', salOk(DRAFT.salD) ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; })()) : '아직 답하지 않았어요';
@@ -783,6 +805,7 @@ function ansText(k) {
     case 'order': return ORD_TXT[v];
     case 'income': return bandLabel(v) + (incKnown(DRAFT) ? ` · 월 ${DRAFT.incM}만원(세전)${DRAFT.incU === 'y' ? `, 연 ${DRAFT.incRaw}만원÷12` : ''}` : '');
     case 'sido': case 'gu': return v;
+    case 'dong': return v === 'other' ? '그 밖의 동' : v;
     case 'sal': { const a = [known(DRAFT.salM) && DRAFT.salM !== '' ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', known(DRAFT.salD) && DRAFT.salD !== '' ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; }
     default: return optTxt(k, v);
   }
@@ -881,6 +904,7 @@ function screenResults() {
     </div>
     ${watchBanner()}${osHtml}${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
     ${c.fut && c.fut.hit.length ? `<button class="futlink" data-scroll="s-fut"><b>곧 바뀌는 정책 ${c.fut.hit.length}건</b><span>아직 확정 전이라 위 개수·금액에는 넣지 않았어요 ›</span></button>` : ''}
+    ${photoCard(S)}
     ${chipsHtml}
     ${careSection(c, pass)}
     ${kindSec}
@@ -891,7 +915,6 @@ function screenResults() {
     ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
     ${gotSection(c)}
-    ${photoCard(S)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
   </section>`;
@@ -1718,7 +1741,8 @@ function bindQ(rt) {
   // 한 개 고르기
   view.querySelectorAll('[data-k][data-v]').forEach(b => b.onclick = () => {
     const k = b.dataset.k; let v = b.dataset.v; if (b.dataset.num) v = +v;
-    if (k === 'sido' && DRAFT.sido !== v) { DRAFT.gu = ''; }
+    if (k === 'sido' && DRAFT.sido !== v) { DRAFT.gu = ''; DRAFT.dong = ''; }
+    if (k === 'gu' && DRAFT.gu !== v) { DRAFT.dong = ''; }
     setAns(k, v);
     view.querySelectorAll(`[data-k="${k}"]`).forEach(x => x.setAttribute('aria-pressed', x === b));
     setTimeout(() => advance(id, edit), 160);
