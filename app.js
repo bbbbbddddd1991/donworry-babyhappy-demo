@@ -251,6 +251,8 @@ function stageCheck(r, S) {
 }
 const stageOk = (r, S) => { const c = stageCheck(r, S); return !c || c.st !== 'no'; };
 
+// 아이가 아직 안 태어났는지 (출산 예정일이 미래이거나, 상황이 임신 중·준비 중뿐일 때)
+const unborn = S => known(S.birth) ? d(S.birth) > TODAY : sitKnown(S) && !['born', 'raising'].some(k => hasSit(S, k));
 function evaluate(r, S) {
   const checks = [], blank = [];
   const any = ['조건_단계', '조건_소득상한', '조건_가구', '조건_고용보험', '조건_거주개월', '조건_난임시술', '조건_나이', '제외되는경우'].some(k => (r[k] || '').trim());
@@ -329,7 +331,8 @@ function evaluate(r, S) {
     const want = [wP && 'premie', wC && 'congen', wH && 'highrisk'].filter(Boolean);
     const who = wH ? '고위험 임신질환으로 입원한 임산부' : [wP && '미숙아(이른둥이)', wC && '선천성이상아'].filter(Boolean).join('·');
     const k = wH ? '임신 상태' : '아기 상태';
-    push(!hv ? { k, st: 'unk', txt: `${who}일 때 받는 혜택이에요. 해당하는지 답해 주시면 정확히 나눠 드려요` }
+    if (!wH && unborn(S)) push({ k, st: 'no', txt: `아기가 태어난 뒤 ${who}로 진단받으면 받는 혜택이에요. 아직 태어나기 전이에요` });
+    else push(!hv ? { k, st: 'unk', txt: `${who}일 때 받는 혜택이에요. 해당하는지 답해 주시면 정확히 나눠 드려요` }
       : want.some(w => hv.includes(w)) ? { k, st: 'ok', txt: `${who}에 해당한다고 답하셨어요` }
       : { k, st: 'no', txt: `${who}만 받는 혜택이에요 (내 답: ${hv.map(x => optTxt('health', x)).join(' · ')})` });
   }
@@ -652,7 +655,8 @@ function singles(k, big) {
 }
 function multis(k) {
   const cur = DRAFT[k] || [];
-  return `<div class="stack">${OPT[k].map(([v, t]) => `<button class="opt" data-mk="${k}" data-v="${v}" aria-pressed="${cur.includes(v)}"><span>${t}</span><span class="chk"></span></button>`).join('')}</div>
+  const opts = k === 'health' && unborn(DRAFT) ? OPT[k].filter(o => o[0] !== 'premie' && o[0] !== 'congen') : OPT[k];
+  return `<div class="stack">${opts.map(([v, t]) => `<button class="opt" data-mk="${k}" data-v="${v}" aria-pressed="${cur.includes(v)}"><span>${t}</span><span class="chk"></span></button>`).join('')}</div>
     <div class="stack" style="margin-top:12px"><button class="opt unk" data-mk="${k}" data-v="?" aria-pressed="${cur.includes('?')}"><span>${k === 'care' ? '아직 몰라요' : '잘 모르겠어요'}</span><span class="chk"></span></button></div>`;
 }
 function incomeBody() {
@@ -704,7 +708,7 @@ function questionOf(id) {
       <div class="msg" id="salmsg" role="status">한쪽만 넣어도 돼요. 세전은 세금·4대보험을 떼기 전 금액(월급 명세서 총 지급액)이에요.</div></div><div class="stack" style="margin-top:12px"><button class="opt unk" id="salskip">잘 모르겠어요 · 건너뛰기</button></div>` };
     case 'empMe': return { t: '본인은 고용보험에 가입돼 있나요?', s: '출산·육아 휴직급여 같은 혜택을 가려요. 직장가입자면 보통 가입돼 있어요.', b: singles('empMe', true) };
     case 'empSp': return { t: '배우자는 고용보험에 가입돼 있나요?', s: '', b: singles('empSp', true) };
-    case 'health': return { t: '아기나 임신 중에 해당하는 것이 있나요?', s: '해당하는 걸 모두 골라 주세요. 미숙아·선천성이상아 의료비, 고위험 임산부 의료비처럼 해당하는 분만 받는 혜택을 나눠 드려요. 답은 이 휴대폰에만 저장돼요.', b: multis('health'), multi: 'health' };
+    case 'health': return { t: unborn(DRAFT) ? '임신 중에 해당하는 것이 있나요?' : '아기나 임신 중에 해당하는 것이 있나요?', s: `해당하는 걸 모두 골라 주세요. ${unborn(DRAFT) ? '고위험 임산부 의료비처럼' : '미숙아·선천성이상아 의료비, 고위험 임산부 의료비처럼'} 해당하는 분만 받는 혜택을 나눠 드려요. 답은 이 휴대폰에만 저장돼요.`, b: multis('health'), multi: 'health' };
     case 'hh': return { t: '우리 집에 해당하는 것이 있나요?', s: '해당하는 걸 모두 골라 주세요. 한부모·장애·다문화처럼 특정 가구만 받는 혜택은, 해당하지 않으면 “해당 안 될 수 있어요”로 보내 드려요.', b: multis('hh'), multi: 'hh' };
     case 'months': return { t: '지금 주소에 산 지 얼마나 됐어요?', s: '“OO시에 6개월 이상 거주” 같은 조건을 확인해요.', b: singles('months', true) };
   }
