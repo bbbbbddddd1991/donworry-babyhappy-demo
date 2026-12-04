@@ -16,7 +16,7 @@ function loadSido(sido) {   // 고른 시·도 파일 하나만 불러와요(한
   if (LOADING[sido]) return LOADING[sido];
   return LOADING[sido] = new Promise(res => {
     const done = ok => { delete LOADING[sido]; if (!LOADED[sido]) { const rows = (window.DWB_LOCAL && window.DWB_LOCAL[sido]) || []; prepLocal(sido, ok ? rows : []); if (!ok) LOADED[sido].failed = true; } indexRid(); res(LOADED[sido]); };
-    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=6';
+    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=7';
     sc.onload = () => done(true); sc.onerror = () => done(false); document.head.appendChild(sc);
   });
 }
@@ -909,6 +909,7 @@ function screenResults() {
     ${kindSec}
     ${flt === '전체' || flt === '의료비 지원' ? infSection(c, flt) : ''}
     ${flt !== '전체' && !ok.length && !unk.length && !no.length && !careAll.some(it => pass(it) && careSet.has(it)) && !(flt === '의료비 지원' && c.inf && c.inf.some(x => typeOf(x.r) === flt)) ? `<div class="sec">${empty('이 종류의 혜택은 아직 없어요', '다른 종류를 눌러 보세요.', '<button class="btn ghost sm" data-tf="전체">전체 보기</button>')}</div>` : ''}
+    ${flt !== '전체' ? `<div class="notice fltnote">지금 <b>‘${esc(flt)}’</b>만 보고 있어요. <button class="btn sm ghost" data-tf="전체">전체 보기</button></div>` : ''}
     ${sectionHtml('s-ok', '받을 수 있어요', '내가 답한 조건으로 볼 때 모두 맞아요. 신청 전에 담당 기관에서 한 번 더 확인해 주세요.', ok)}
     ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
     ${futureSection(c, flt)}
@@ -1830,6 +1831,8 @@ document.addEventListener('click', e => {
     if (!STATE || confirm('지난 답을 지우고 새로 시작할까요?\n\n내 신청 기록은 그대로 남아요.')) { if (STATE) resetAnswers(); location.hash = '#/start/sido'; }
   } else if (t.dataset.act === 'intro-last') { location.hash = '#/'; }
   else if (t.dataset.scroll) {
+    // 종류 칩으로 걸러 둔 상태면 숫자와 목록이 달라 보여요 → 숫자 버튼은 '전체'로 돌려놓고 이동해요
+    if (['s-ok', 's-unk', 's-no'].includes(t.dataset.scroll) && TFILTER !== '전체') { TFILTER = '전체'; render(); }
     const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (t.dataset.scroll === 's-ask') setTimeout(() => document.getElementById('askq')?.focus({ preventScroll: true }), 450); }
   }
 });
