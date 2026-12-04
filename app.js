@@ -855,10 +855,10 @@ function careSection(c, pass) {
   };
   const n = [...c.care.direct, ...c.care.service].filter(pass).length;
   if (!n) return '';
-  return `<div class="sec" id="s-care"><h2>돌봄<span class="cnt">${n}</span></h2>
+  return `<details class="sec carefold" id="s-care"><summary><h2>돌봄 혜택만 모아 보기<span class="cnt">${n}</span></h2></summary>
     <p class="lead">아이를 누가 돌보느냐에 따라 받는 것이 달라요. 부모나 조부모·친척이 직접 돌봐도 받는 것과, 돌봄 서비스를 쓰면 받는 것을 나눠서 모았어요.</p>
     ${mk('direct', '직접 돌봐도 받는 것', '엄마·아빠나 조부모·친척이 직접 돌볼 때 받는 돈이에요.')}
-    ${mk('service', '돌봄 서비스를 쓰면 받는 것', '아이돌보미·시간제 보육·등하원 도우미·민간 돌봄비 지원처럼 서비스를 쓸 때 받는 지원이에요.')}</div>`;
+    ${mk('service', '돌봄 서비스를 쓰면 받는 것', '아이돌보미·시간제 보육·등하원 도우미·민간 돌봄비 지원처럼 서비스를 쓸 때 받는 지원이에요.')}</details>`;
 }
 function screenResults() {
   const S = STATE, c = compute(S);
@@ -881,8 +881,8 @@ function screenResults() {
   const infOk = st => c.inf ? c.inf.filter(x => x.ev.st === st).length : 0;
   const allIt = c.items.filter(it => it.ev.st !== 'no');
   const cntT = t => allIt.filter(it => itemType(it) === t).length + (c.inf ? c.inf.filter(x => x.ev.st !== 'no' && typeOf(x.r) === t).length : 0);
-  const careAll = [...c.care.direct, ...c.care.service], careSet = new Set(careAll.filter(it => it.ev.st !== 'no' || careNoOnly(it.ev)));
-  const kindList = flt === '전체' ? allIt.filter(it => INKIND.includes(itemType(it)) && !careSet.has(it)).sort((a, b) => (a.ev.st === 'ok' ? 0 : 1) - (b.ev.st === 'ok' ? 0 : 1)) : [];
+  const careAll = [...c.care.direct, ...c.care.service], careSet = new Set();   // 돌봄도 위 세 칸에 같이 넣어요(개수와 목록이 맞게)
+  const kindList = false ? allIt.filter(it => INKIND.includes(itemType(it)) && !careSet.has(it)).sort((a, b) => (a.ev.st === 'ok' ? 0 : 1) - (b.ev.st === 'ok' ? 0 : 1)) : [];
   const kindSet = new Set(kindList);
   const ok = c.by.ok.filter(it => pass(it) && !kindSet.has(it) && !careSet.has(it)), unk = c.by.unk.filter(it => pass(it) && !kindSet.has(it) && !careSet.has(it)), no = c.by.no.filter(it => pass(it) && !careSet.has(it));
   const chipsHtml = `<div class="chips" role="group" aria-label="혜택 종류로 거르기">${CHIPS.map(t => { const n = t === '전체' ? allIt.length + (c.inf ? c.inf.filter(x => x.ev.st !== 'no').length : 0) : cntT(t); return `<button class="chip" data-tf="${esc(t)}" aria-pressed="${flt === t}">${esc(t === '전체' ? '전체' : TINFO[t].chip)}<b>${n}</b></button>`; }).join('')}</div>`;
@@ -906,7 +906,6 @@ function screenResults() {
     ${c.fut && c.fut.hit.length ? `<button class="futlink" data-scroll="s-fut"><b>곧 바뀌는 정책 ${c.fut.hit.length}건</b><span>아직 확정 전이라 위 개수·금액에는 넣지 않았어요 ›</span></button>` : ''}
     ${photoCard(S)}
     ${chipsHtml}
-    ${careSection(c, pass)}
     ${kindSec}
     ${flt === '전체' || flt === '의료비 지원' ? infSection(c, flt) : ''}
     ${flt !== '전체' && !ok.length && !unk.length && !no.length && !careAll.some(it => pass(it) && careSet.has(it)) && !(flt === '의료비 지원' && c.inf && c.inf.some(x => typeOf(x.r) === flt)) ? `<div class="sec">${empty('이 종류의 혜택은 아직 없어요', '다른 종류를 눌러 보세요.', '<button class="btn ghost sm" data-tf="전체">전체 보기</button>')}</div>` : ''}
@@ -914,6 +913,7 @@ function screenResults() {
     ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
     ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
+    ${careSection(c, pass)}
     ${gotSection(c)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>

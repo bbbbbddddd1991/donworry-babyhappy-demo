@@ -456,3 +456,8 @@ a.card:active{background:#FAFAFB}
 .coupon .cbox small{display:block;font-size:12px;color:#6b6257;letter-spacing:.04em}
 .coupon .cbox strong{display:block;font-size:28px;margin:6px 0}
 .coupon .cbox code{display:inline-block;font-size:18px;font-weight:700;letter-spacing:.12em;background:#fff;border:1px solid #e7e2da;border-radius:8px;padding:4px 12px;margin-bottom:8px}
+/* 돌봄 모아 보기(접기) */
+.carefold>summary{list-style:none;cursor:pointer}
+.carefold>summary::-webkit-details-marker{display:none}
+.carefold>summary h2::after{content:' ›';color:var(--sub,#888)}
+.carefold[open]>summary h2::after{content:' ⌄'}
