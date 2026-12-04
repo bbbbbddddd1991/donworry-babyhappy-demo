@@ -435,3 +435,11 @@ a.card:active{background:#FAFAFB}
 .dsec.ask textarea{width:100%;box-sizing:border-box;border:1px solid var(--line,#d9dde3);border-radius:12px;padding:12px;font:inherit;font-size:16px;margin:8px 0;resize:vertical}
 .askbtns{display:flex;gap:8px}
 .askbtns .btn{flex:1;width:auto;color:#fff}
+/* v14.1 AI 묻기 눈에 띄게 */
+.askjump{display:flex;align-items:center;gap:12px;width:calc(100% - 32px);margin:12px 16px 0;padding:14px 16px;border:0;border-radius:16px;background:linear-gradient(135deg,#eef0ff,#e6f6ec);color:var(--ink,#14171f);text-align:left;cursor:pointer;box-shadow:0 1px 2px rgba(20,23,31,.06)}
+.askjump .ic{font-size:24px}
+.askjump b{display:block;font-size:16px}
+.askjump small{display:block;font-size:13px;color:var(--sub,#555);margin-top:2px}
+.askjump .go{margin-left:auto;font-size:22px;color:var(--main)}
+.dsec.ask{border:2px solid #dfe3ff}
+.dsec.ask{scroll-margin-top:70px}

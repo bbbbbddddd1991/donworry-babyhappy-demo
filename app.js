@@ -990,7 +990,7 @@ function askPrompt(r, q) {
     '', me ? `[우리 집] ${me}` : '',
     '', `[궁금한 점] ${q || '(여기에 적어 주세요)'}`].filter((x, i, a) => x !== '' || (a[i - 1] !== '' && i > 0)).join('\n');
 }
-const askHtml = r => `<div class="dsec ask"><h3>AI에게 물어보기 <span class="free">무료</span></h3>
+const askHtml = r => `<div class="dsec ask" id="s-ask"><h3>AI에게 물어보기 <span class="free">무료</span></h3>
     <p class="sm">안내에 없는 세세한 경우(예: 36주에 태어나 NICU에 입원했는데 해당될까?)를 ChatGPT나 Claude에 바로 물어볼 수 있어요. 이 혜택의 공식 기준이 질문에 같이 들어가요.</p>
     <textarea id="askq" rows="3" placeholder="궁금한 점을 적어 주세요"></textarea>
     <div class="askbtns"><button class="btn sm" data-act="ask" data-to="gpt" data-id="${esc(r._id)}">ChatGPT에 묻기</button><button class="btn sm" data-act="ask" data-to="claude" data-id="${esc(r._id)}">Claude에 묻기</button></div>
@@ -1030,7 +1030,9 @@ function screenDetail(id) {
       ${r.금액 && (r.금액_헤드라인 || wageRule(r)) ? `<details class="amt-more"><summary>자세히 보기 (원문)</summary><p>${esc(plain(r.금액))}</p></details>` : ''}
       ${plan ? '<p class="sm" style="margin-top:8px;font-size:14px;color:var(--sub)">발표된 안이에요. 확정되기 전이라 달라질 수 있어요.</p>' : ''}</div>
     ${fut}
+    <button class="askjump" type="button" data-scroll="s-ask"><span class="ic">💬</span><span><b>궁금한 게 있나요? AI에게 물어보기</b><small>무료 · 우리 아이 상황을 적으면 ChatGPT·Claude가 답해요</small></span><span class="go">›</span></button>
     ${fut ? cmp.replace(/(<div class="cmp-head[^>]*>)([^<]*)(<\/div>)/, (m, a, t, z) => a + t + ' (확정되면)' + z) : cmp}
+    ${askHtml(r)}
     ${wageSection(r)}
     ${incSection(r)}
     <div class="dsec"><h3>누가 받나요?</h3>${who.length ? who.map(x => `<p>${esc(plain(x))}</p>`).join('') : '<p>대상은 담당 기관에 확인해 주세요.</p>'}</div>
@@ -1039,7 +1041,6 @@ function screenDetail(id) {
     ${prep && lk ? `<div class="dsec"><h3>준비물</h3><p>${esc(prep)}</p></div>` : ''}
     ${memo ? `<div class="dsec memo"><h3>참고</h3><p>${esc(plain(memo))}</p>${hasPlain(memo) ? '<p class="sm">‘소득이 높은 쪽 N%’는 전체 가구를 소득 순으로 줄 세웠을 때 소득이 많은 쪽 N%라는 뜻이에요.</p>' : ''}</div>` : ''}${lk ? '' : applyHow(r)}
     ${oldHtml}
-    ${askHtml(r)}
     <div class="trustbox"><div>${trustLabel(r.신뢰도, r._auto)} <span>${esc((r.확인일 || '').replace(/-/g, '.'))} 확인</span></div>
       <div style="margin-top:6px">${esc(ti.why)}</div>
       ${src ? `<a class="src" href="${esc(src.url)}" target="_blank" rel="noopener">출처 보기 · ${esc(src.host)} ›</a>` : ''}
@@ -1753,7 +1754,7 @@ document.addEventListener('click', e => {
     if (!STATE || confirm('지난 답을 지우고 새로 시작할까요?\n\n내 신청 기록은 그대로 남아요.')) { if (STATE) resetAnswers(); location.hash = '#/start/sido'; }
   } else if (t.dataset.act === 'intro-last') { location.hash = '#/'; }
   else if (t.dataset.scroll) {
-    const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (t.dataset.scroll === 's-ask') setTimeout(() => document.getElementById('askq')?.focus({ preventScroll: true }), 450); }
   }
 });
 document.addEventListener('change', e => { const t = e.target.closest('[data-rhafter]'); if (t) { RH_AFTER = +t.value; render(); } });
