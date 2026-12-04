@@ -72,7 +72,7 @@ const OPT = {
   empSp: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요'], ['none', '배우자가 없어요']],
   hh: [['single_parent', '한부모 (미혼모·미혼부 포함)'], ['grand', '조손 가정'], ['disab', '장애 (부모 또는 아이)'], ['basic', '기초생활·차상위'], ['teen', '청소년 산모 (만 24세 이하)'], ['multicult', '다문화'], ['adopt', '입양 가정'], ['mil', '군인 가족'], ['farm', '농어업인'], ['nk', '북한이탈주민'], ['none', '해당 없음']],
   care: [['parent', '엄마·아빠가 직접'], ['grand', '조부모·친척이'], ['service', '돌봄 서비스(아이돌보미 등)'], ['daycare', '어린이집']],
-  health: [['premie', '이른둥이예요 (37주 전에 태어났거나 2.5kg 미만)'], ['congen', '선천성 이상 진단을 받았어요'], ['highrisk', '임신 중 고위험 임신질환으로 입원했어요 (조기진통·임신중독증 등)'], ['none', '해당 없어요']],
+  health: [['premie', '이른둥이예요 (37주 전에 태어났거나 2.5kg 미만)'], ['congen', '선천성 이상 진단을 받았어요'], ['screen', '신생아 청각·대사이상 검사에서 재검사나 진단을 받았어요'], ['highrisk', '임신 중 고위험 임신질환으로 입원했어요 (조기진통·임신중독증 등)'], ['none', '해당 없어요']],
   months: [['lt6', '6개월 미만'], ['6to12', '6개월~1년'], ['gt12', '1년 이상']],
 };
 const INF_TOKEN = { diag: '진단', iui: '인공수정', ivf_fresh: '체외수정_신선', ivf_frozen: '체외수정_동결', egg: '난자채취' };
@@ -356,6 +356,12 @@ function evaluate(r, S) {
     else push(!hv ? { k, st: 'unk', txt: `${who}일 때 받는 혜택이에요. 해당하는지 답해 주시면 정확히 나눠 드려요` }
       : want.some(w => hv.includes(w)) ? { k, st: 'ok', txt: `${who}에 해당한다고 답하셨어요` }
       : { k, st: 'no', txt: `${who}만 받는 혜택이에요 (내 답: ${hv.map(x => optTxt('health', x)).join(' · ')})` });
+  }
+  // 신생아 난청·대사이상: 태어난 뒤에는 재검·진단받은 아기만 (첫 검사는 출생 직후 병원에서 해요)
+  if (/난청|보청기|대사이상|환아/.test(nm) && !unborn(S) && known(S.birth)) {
+    const hv = Array.isArray(S.health) && S.health.length && !S.health.includes('?') ? S.health : [];
+    push(hv.includes('screen') ? { k: '아기 상태', st: 'ok', txt: '신생아 검사에서 재검사·진단을 받았다고 답하셨어요' }
+      : { k: '아기 상태', st: 'no', txt: '신생아 검사에서 재검사가 필요하거나 난청·대사이상 진단을 받은 아기가 받는 지원이에요. 첫 검사는 출생 직후 병원에서 해요. 해당하면 내 정보의 ‘아기·임신 건강 상태’에서 골라 주세요' });
   }
   // 난임 시술
   const itoks = splitV(r.조건_난임시술);
@@ -708,7 +714,7 @@ function singles(k, big) {
 }
 function multis(k) {
   const cur = DRAFT[k] || [];
-  const opts = k === 'health' && unborn(DRAFT) ? OPT[k].filter(o => o[0] !== 'premie' && o[0] !== 'congen') : OPT[k];
+  const opts = k === 'health' && unborn(DRAFT) ? OPT[k].filter(o => !['premie', 'congen', 'screen'].includes(o[0])) : OPT[k];
   return `<div class="stack">${opts.map(([v, t]) => `<button class="opt" data-mk="${k}" data-v="${v}" aria-pressed="${cur.includes(v)}"><span>${t}</span><span class="chk"></span></button>`).join('')}</div>
     <div class="stack" style="margin-top:12px"><button class="opt unk" data-mk="${k}" data-v="?" aria-pressed="${cur.includes('?')}"><span>${k === 'care' ? '아직 몰라요' : '잘 모르겠어요'}</span><span class="chk"></span></button></div>`;
 }
@@ -842,23 +848,14 @@ function infSection(c, flt) {
 
 const careNoOnly = ev => ev.st === 'no' && ev.checks.filter(x => x.st === 'no').every(x => x.k === '돌봄');
 function careSection(c, pass) {
-  const mk = (kind, title, lead) => {
-    const all = c.care[kind].filter(it => pass(it));
-    const main = all.filter(it => it.ev.st !== 'no' || careNoOnly(it.ev)), rest = all.filter(it => !main.includes(it));
-    const ord = it => it.ev.st === 'ok' ? 0 : it.ev.st === 'unk' ? 1 : 2;
-    main.sort((a, b) => ord(a) - ord(b));
-    const first = main.slice(0, 6), more = main.slice(6);
-    return `<div class="cgrp" data-care="${kind}"><h3>${title}<span class="cnt">${main.length}</span></h3><p class="meta">${lead}</p>
-      ${main.length ? `<div class="list">${first.map(itemHtml).join('')}</div>` : '<p class="meta">이 지역에서 찾은 혜택이 아직 없어요. 구청·시청에 한 번 물어봐 주세요.</p>'}
-      ${more.length ? `<details class="cmore"><summary>나머지 ${more.length}개 더 보기</summary><div class="list">${more.map(itemHtml).join('')}</div></details>` : ''}
-      ${rest.length ? `<details class="cmore"><summary>내 조건으로는 해당 안 될 수 있는 것 ${rest.length}개</summary><div class="list">${rest.map(itemHtml).join('')}</div></details>` : ''}</div>`;
-  };
-  const n = [...c.care.direct, ...c.care.service].filter(pass).length;
-  if (!n) return '';
-  return `<details class="sec carefold" id="s-care"><summary><h2>돌봄 혜택만 모아 보기<span class="cnt">${n}</span></h2></summary>
-    <p class="lead">아이를 누가 돌보느냐에 따라 받는 것이 달라요. 부모나 조부모·친척이 직접 돌봐도 받는 것과, 돌봄 서비스를 쓰면 받는 것을 나눠서 모았어요.</p>
-    ${mk('direct', '직접 돌봐도 받는 것', '엄마·아빠나 조부모·친척이 직접 돌볼 때 받는 돈이에요.')}
-    ${mk('service', '돌봄 서비스를 쓰면 받는 것', '아이돌보미·시간제 보육·등하원 도우미·민간 돌봄비 지원처럼 서비스를 쓸 때 받는 지원이에요.')}</details>`;
+  const all = c.care.service.filter(it => pass(it));
+  if (!all.length) return '';
+  const ord = it => it.ev.st === 'ok' ? 0 : it.ev.st === 'unk' ? 1 : 2;
+  const main = all.filter(it => it.ev.st !== 'no').sort((a, b) => ord(a) - ord(b)), rest = all.filter(it => it.ev.st === 'no');
+  return `<div class="sec" id="s-care"><h2>돌봄 서비스<span class="cnt">${main.length}</span></h2>
+    <p class="lead">아이돌보미·시간제 보육처럼 아이를 맡기는 서비스를 쓸 때 이용료를 지원받는 것이에요. 쓰는 사람만 받는 거라 위 ‘받을 수 있어요’ 개수에는 넣지 않았어요.</p>
+    ${main.length ? `<div class="list">${main.map(itemHtml).join('')}</div>` : '<p class="meta">지금 조건으로 쓸 수 있는 돌봄 서비스를 찾지 못했어요.</p>'}
+    ${rest.length ? `<details class="cmore"><summary>내 조건으로는 해당 안 될 수 있는 것 ${rest.length}개</summary><div class="list">${rest.map(itemHtml).join('')}</div></details>` : ''}</div>`;
 }
 function screenResults() {
   const S = STATE, c = compute(S);
@@ -877,30 +874,36 @@ function screenResults() {
   const osHtml = osN ? `<div class="notice os"><b>출생신고할 때 혜택도 같이 신청했나요?</b>‘행복출산 원스톱’으로 신청했다면 받을 수 있는 혜택 중 ${osN}개는 이미 신청됐을 수 있어요. 지자체 지원금은 지역마다 달라요.<div class="osbtns"><button class="btn sm" data-act="os-y">네, 같이 했어요</button><button class="btn sm ghost" data-act="os-n">아니요</button></div></div>` : '';
   const miss = steps(DRAFT).filter(k => !answered(k));
   const missHtml = miss.length ? `<a class="notice act" href="#/edit/${miss[0]}">아직 답하지 않은 질문이 ${miss.length}개 있어요. 답하면 더 정확해져요 ›</a>` : '';
-  const flt = TFILTER, pass = it => flt === '전체' || itemType(it) === flt;
-  const infOk = st => c.inf ? c.inf.filter(x => x.ev.st === st).length : 0;
+  const flt = TFILTER, inF = t => flt === '전체' || (flt === '물건·서비스' ? INKIND.includes(t) : t === flt), pass = it => inF(itemType(it));
+  const infOk = st => c.inf ? c.inf.filter(x => x.ev.st === st && inF(typeOf(x.r))).length : 0;
   const allIt = c.items.filter(it => it.ev.st !== 'no');
   const cntT = t => allIt.filter(it => itemType(it) === t).length + (c.inf ? c.inf.filter(x => x.ev.st !== 'no' && typeOf(x.r) === t).length : 0);
-  const careAll = [...c.care.direct, ...c.care.service], careSet = new Set();   // 돌봄도 위 세 칸에 같이 넣어요(개수와 목록이 맞게)
+  const careAll = [...c.care.direct, ...c.care.service], careSet = new Set(c.care.service);   // 돌봄 서비스(맡기고 지원받는 것)는 따로 칸에. 돌봄 수당(돈)은 위 세 칸에
   const kindList = false ? allIt.filter(it => INKIND.includes(itemType(it)) && !careSet.has(it)).sort((a, b) => (a.ev.st === 'ok' ? 0 : 1) - (b.ev.st === 'ok' ? 0 : 1)) : [];
   const kindSet = new Set(kindList);
   const ok = c.by.ok.filter(it => pass(it) && !kindSet.has(it) && !careSet.has(it)), unk = c.by.unk.filter(it => pass(it) && !kindSet.has(it) && !careSet.has(it)), no = c.by.no.filter(it => pass(it) && !careSet.has(it));
   const chipsHtml = `<div class="chips" role="group" aria-label="혜택 종류로 거르기">${CHIPS.map(t => { const n = t === '전체' ? allIt.length + (c.inf ? c.inf.filter(x => x.ev.st !== 'no').length : 0) : cntT(t); return `<button class="chip" data-tf="${esc(t)}" aria-pressed="${flt === t}">${esc(t === '전체' ? '전체' : TINFO[t].chip)}<b>${n}</b></button>`; }).join('')}</div>`;
   const kindBody = (() => { const first = kindList.slice(0, 8), more = kindList.slice(8); return `<div class="list">${first.map(itemHtml).join('')}</div>${more.length ? `<div id="more-kind" hidden class="list" style="margin-top:10px">${more.map(itemHtml).join('')}</div><button class="btn ghost" style="margin-top:12px" data-act="more" data-target="more-kind">나머지 ${more.length}개 더 보기</button>` : ''}`; })();
   const kindSec = kindList.length ? `<div class="sec" id="s-kind"><h2>물건·서비스로 받는 혜택<span class="cnt">${kindList.length}</span></h2><p class="lead">돈이 아니라 물건이나 서비스로 받는 혜택이에요. 받을 수 있는 것과 확인이 필요한 것을 함께 모았어요.</p>${kindBody}</div>` : '';
-  const nOk = c.by.ok.length + infOk('ok'), nUnk = c.by.unk.length + infOk('unk'), nNo = c.by.no.length + infOk('no');
+  const nOk = ok.length + infOk('ok'), nUnk = unk.length + infOk('unk'), nNo = no.length + infOk('no');
+  const svc = c.care.service.filter(pass), svcN = svc.filter(it => it.ev.st !== 'no').length;
+  const okT = g => c.by.ok.filter(it => g.includes(itemType(it)) && !careSet.has(it)).length + (c.inf ? c.inf.filter(x => x.ev.st === 'ok' && g.includes(typeOf(x.r))).length : 0);
+  const TOPK = [['전체', '전체', null], ['현금', '돈으로 받아요', ['현금']], ['바우처·포인트', '바우처·포인트', ['바우처·포인트']], ['물건·서비스', '물건·서비스', INKIND]];
+  const topKind = c.total ? `<div class="topkind" role="group" aria-label="받는 방식 고르기">${TOPK.map(([v, l, g]) => `<button type="button" data-tf="${esc(v)}" aria-pressed="${flt === v}">${l}${g ? `<b>${okT(g)}</b>` : ''}</button>`).join('')}</div>` : '';
+  const fltWord = { 현금: '돈으로', '바우처·포인트': '바우처·포인트로', '물건·서비스': '물건·서비스로' }[flt] || (flt !== '전체' && TINFO[flt] ? `‘${TINFO[flt].chip}’` : '');
   const cntOk = t => allIt.filter(it => (Array.isArray(t) ? t.includes(itemType(it)) : itemType(it) === t)).length;
-  const splitHtml = c.total && c.items.some(it => itemType(it)) ? `<div class="splitline">받을 수 있거나 확인할 혜택 중 <b>돈 ${cntOk('현금')}</b> · 바우처·포인트 ${cntOk('바우처·포인트')} · 물건·서비스 ${cntOk(INKIND)}<span>금액을 더할 때는 돈(현금)만 더해요. 바우처는 따로, 물건·서비스는 돈으로 계산하지 않아요.</span></div>` : '';
+  const splitHtml = c.total && c.items.some(it => itemType(it)) ? `<div class="splitline"><span>금액을 더할 때는 돈(현금)만 더해요. 바우처는 따로, 물건·서비스는 돈으로 계산하지 않아요.</span></div>` : '';
   return `<section class="screen"><div class="brand"><i></i>${WM}<span class="priv">민간 서비스 · 정부와 무관</span></div>
     <div class="summary">
       <div class="who"><span>${esc(summaryLine(S, c))}</span><span class="whol"><a href="#/me" aria-label="내 정보 바꾸기">바꾸기</a><button class="redo" data-act="reset" type="button">↻ 설문 다시 하기</button></span></div>
-      ${c.total ? (nOk ? `<div class="big">바로 받을 수 있는<br>혜택 <b>${nOk}</b>가지</div>` : `<div class="big">확인해 볼<br>혜택 <b>${nUnk}</b>가지</div>`) : '<div class="big">찾은 혜택이 없어요</div>'}
+      ${topKind}
+      ${c.total ? (nOk ? `<div class="big">${fltWord ? fltWord + ' ' : ''}바로 받을 수 있는<br>혜택 <b>${nOk}</b>가지</div>` : nUnk ? `<div class="big">${fltWord ? fltWord + ' 받는 것 중<br>' : ''}확인해 볼 혜택 <b>${nUnk}</b>가지</div>` : `<div class="big">${fltWord ? fltWord + ' 받는 혜택은<br>아직 없어요' : '바로 받을 수 있는<br>혜택이 아직 없어요'}</div>`) : '<div class="big">찾은 혜택이 없어요</div>'}
       <div class="pills">
         <button class="pill g" data-scroll="s-ok">받을 수 있어요 <b>${nOk}</b></button>
         <button class="pill u" data-scroll="s-unk">확인이 필요해요 <b>${nUnk}</b></button>
         <button class="pill n" data-scroll="s-no">해당 안 될 수 있어요 <b>${nNo}</b></button>
       </div>
-      ${splitHtml}${c.got && c.got.length ? `<button class="gotlink" data-scroll="s-got">이미 받은 혜택 ${c.got.length}개는 빼고 셌어요 ›</button>` : ''}${nextAppSummary()}${nextHtml}
+      ${splitHtml}${svcN ? `<button class="svclink" data-scroll="s-care">아이를 맡길 때 쓰는 돌봄 서비스 ${svcN}개는 따로 모았어요 ›</button>` : ''}${c.got && c.got.length ? `<button class="gotlink" data-scroll="s-got">이미 받은 혜택 ${c.got.length}개는 빼고 셌어요 ›</button>` : ''}${nextAppSummary()}${nextHtml}
     </div>
     ${watchBanner()}${osHtml}${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
     ${c.fut && c.fut.hit.length ? `<button class="futlink" data-scroll="s-fut"><b>곧 바뀌는 정책 ${c.fut.hit.length}건</b><span>아직 확정 전이라 위 개수·금액에는 넣지 않았어요 ›</span></button>` : ''}
@@ -909,12 +912,12 @@ function screenResults() {
     ${kindSec}
     ${flt === '전체' || flt === '의료비 지원' ? infSection(c, flt) : ''}
     ${flt !== '전체' && !ok.length && !unk.length && !no.length && !careAll.some(it => pass(it) && careSet.has(it)) && !(flt === '의료비 지원' && c.inf && c.inf.some(x => typeOf(x.r) === flt)) ? `<div class="sec">${empty('이 종류의 혜택은 아직 없어요', '다른 종류를 눌러 보세요.', '<button class="btn ghost sm" data-tf="전체">전체 보기</button>')}</div>` : ''}
-    ${flt !== '전체' ? `<div class="notice fltnote">지금 <b>‘${esc(flt)}’</b>만 보고 있어요. <button class="btn sm ghost" data-tf="전체">전체 보기</button></div>` : ''}
+    ${flt !== '전체' ? `<div class="notice fltnote">지금 <b>${esc(fltWord ? fltWord + ' 받는' : flt)} 혜택</b>만 보고 있어요. <button class="btn sm ghost" data-tf="전체">전체 보기</button></div>` : ''}
     ${sectionHtml('s-ok', '받을 수 있어요', '내가 답한 조건으로 볼 때 모두 맞아요. 신청 전에 담당 기관에서 한 번 더 확인해 주세요.', ok)}
     ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
+    ${careSection(c, pass)}
     ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
-    ${careSection(c, pass)}
     ${gotSection(c)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
@@ -1832,7 +1835,6 @@ document.addEventListener('click', e => {
   } else if (t.dataset.act === 'intro-last') { location.hash = '#/'; }
   else if (t.dataset.scroll) {
     // 종류 칩으로 걸러 둔 상태면 숫자와 목록이 달라 보여요 → 숫자 버튼은 '전체'로 돌려놓고 이동해요
-    if (['s-ok', 's-unk', 's-no'].includes(t.dataset.scroll) && TFILTER !== '전체') { TFILTER = '전체'; render(); }
     const el = document.getElementById(t.dataset.scroll); if (el) { el.querySelector('details')?.setAttribute('open', ''); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); if (t.dataset.scroll === 's-ask') setTimeout(() => document.getElementById('askq')?.focus({ preventScroll: true }), 450); }
   }
 });

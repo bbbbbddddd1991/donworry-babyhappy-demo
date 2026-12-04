@@ -418,7 +418,7 @@ a.card:active{background:#FAFAFB}
 .gotbtn span{font-weight:500;color:var(--sub2,#888);margin-left:4px}
 .gotbtn.back{color:var(--main)}
 .cw.got>.card,.cw.got>.grp{opacity:.6}
-.gotlink{display:block;width:100%;margin-top:8px;background:none;border:0;padding:6px 0;text-align:left;font-size:14px;color:var(--sub,#555);text-decoration:underline;cursor:pointer}
+.gotlink,.svclink{display:block;width:100%;margin-top:8px;background:none;border:0;padding:6px 0;text-align:left;font-size:14px;color:var(--sub,#555);text-decoration:underline;cursor:pointer}
 .ostag{background:#fff8e6;border:1px solid var(--line,#e3e6ea);border-top:0;color:#7a5a00;font-size:13px;font-weight:600;padding:8px 14px;line-height:1.45}
 .ostag.likely{background:#fbf7ee;color:#806a3a}
 .notice.os b{display:block;margin-bottom:4px}
@@ -461,3 +461,10 @@ a.card:active{background:#FAFAFB}
 .carefold>summary::-webkit-details-marker{display:none}
 .carefold>summary h2::after{content:' ›';color:var(--sub,#888)}
 .carefold[open]>summary h2::after{content:' ⌄'}
+/* 요약 카드 맨 위: 받는 방식 고르기 */
+.topkind{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+.topkind::-webkit-scrollbar{display:none}
+.topkind button{flex:0 0 auto;display:inline-flex;align-items:center;gap:5px;min-height:38px;padding:0 12px;border-radius:999px;border:1.5px solid #DADFE8;background:#fff;color:var(--sub,#555);font:inherit;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap}
+.topkind button b{font-size:14px;color:var(--main)}
+.topkind button[aria-pressed="true"]{background:var(--main);border-color:var(--main);color:#fff}
+.topkind button[aria-pressed="true"] b{color:#fff}
