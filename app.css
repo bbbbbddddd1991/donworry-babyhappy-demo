@@ -424,3 +424,14 @@ a.card:active{background:#FAFAFB}
 .notice.os b{display:block;margin-bottom:4px}
 .notice.os .osbtns{display:flex;gap:8px;margin-top:10px}
 .notice.os .osbtns .btn{flex:1;width:auto}
+/* v13 공공 앱 바로가기 */
+.govapps{margin-top:10px}
+.govapps .ga{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.govapps .ga .btn{flex:1;width:auto}
+.govapps .gaweb{font-size:14px;font-weight:700;color:var(--main);min-width:56px;text-align:center;padding:12px 4px}
+.govapps .ga .btn{color:#fff;text-decoration:none}
+/* v14 AI에게 물어보기 */
+.dsec.ask h3 .free{font-size:12px;font-weight:700;color:#0a7a3e;background:#e6f6ec;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:middle}
+.dsec.ask textarea{width:100%;box-sizing:border-box;border:1px solid var(--line,#d9dde3);border-radius:12px;padding:12px;font:inherit;font-size:16px;margin:8px 0;resize:vertical}
+.askbtns{display:flex;gap:8px}
+.askbtns .btn{flex:1;width:auto;color:#fff}

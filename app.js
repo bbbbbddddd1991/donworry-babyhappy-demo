@@ -922,6 +922,24 @@ function incSection(r) {
       <p class="sm">기준중위소득 ${N}% 를 월 금액으로 바꾼 값이에요(만원 아래는 버림). 2025년 칸은 지난 해 기준이라 참고만 해요.</p></details>
     <p class="sm"><b>대략 계산이에요.</b> 실제 심사는 <b>${esc(basisOf(r))}</b> 기준으로 해요. 가족 소득 합산·재산·공제 방식에 따라 달라질 수 있어요.</p>${kbo}${foot}</div>`;
 }
+/* 공공 앱 바로가기(v13): 신청처에 정부24·복지로 등이 적혀 있으면 공식 앱 스토어 페이지(설치돼 있으면 '열기')와 웹 주소를 함께 보여 줘요.
+   앱 주소는 2026-12-04 구글 플레이·앱스토어에서 앱 이름과 만든 기관(행정안전부·보건복지부 등)을 확인했어요. */
+const GOV_APPS = [
+  { k: '정부24', re: /정부24|gov\.kr|행복출산/, and: 'kr.go.minwon.m', ios: 586454505, web: 'https://www.gov.kr' },
+  { k: '복지로', re: /복지로|bokjiro/, and: 'app.kr.go.bokjiro', ios: 490534512, web: 'https://www.bokjiro.go.kr' },
+  { k: '고용24', re: /고용24|work24|ei\.go\.kr/, and: 'kr.or.keis.mo', ios: 6478366140, web: 'https://www.work24.go.kr' },
+  { k: '건강보험25시', re: /건강보험공단|건보공단|nhis|건강보험25시/, and: 'kr.or.nhic', ios: 375279377, web: 'https://www.nhis.or.kr' },
+  { k: '아이사랑', re: /아이사랑|childcare\.go\.kr/, and: 'com.mw.Android_KidsLove2', ios: 490070696, web: 'https://www.childcare.go.kr' },
+  { k: '손택스(홈택스)', re: /홈택스|손택스|hometax/, and: 'kr.go.nts.android', ios: 495157796, web: 'https://www.hometax.go.kr' },
+];
+const OS = /android/i.test(navigator.userAgent) ? 'and' : /iphone|ipad|ipod/i.test(navigator.userAgent) ? 'ios' : '';
+const appsOf = r => GOV_APPS.filter(a => a.re.test(r.신청처 || ''));
+function appsHtml(r) {
+  const list = appsOf(r); if (!list.length) return '';
+  const storeUrl = a => OS === 'and' ? `https://play.google.com/store/apps/details?id=${a.and}` : `https://apps.apple.com/kr/app/id${a.ios}`;
+  return `<div class="govapps">${list.map(a => `<div class="ga"><a class="btn sm" href="${OS ? storeUrl(a) : a.web}" target="_blank" rel="noopener">${esc(a.k)} ${OS ? '앱 열기' : '바로가기'}</a>${OS ? `<a class="gaweb" href="${a.web}" target="_blank" rel="noopener">웹으로</a>` : ''}</div>`).join('')}
+    <p class="sm">${OS ? '앱 스토어가 열려요. 이미 깔려 있으면 ‘열기’를, 없으면 ‘설치’를 누르세요. 앱에서 혜택 이름으로 찾아 신청해요.' : '누리집 첫 화면이 열려요. 혜택 이름으로 찾아 신청해요.'}</p></div>`;
+}
 function applyHow(r) {
   const ph = phoneOf(r), memo = (r.메모 || '').trim();
   const prep = memo.split(/(?<=[.。])\s+/).filter(x => /(준비물|구비서류|구비\s*[:：]\s*\S|지참|신분증|통장 ?사본)/.test(x)).join(' ');
@@ -930,7 +948,7 @@ function applyHow(r) {
     ${ph.length ? `<p><b>전화</b> ${ph.map(x => `<a href="tel:${x.replace(/[^0-9]/g, '')}">${esc(x)}</a>`).join(' · ')}</p>` : ''}
     <p><b>신청기한</b> ${esc(r.신청기한 || '정해진 기한이 따로 적혀 있지 않아요')}</p>
     ${prep ? `<p><b>준비물</b> ${esc(prep)}</p>` : '<p><b>준비물</b> 신분증과 통장 사본을 기본으로 챙기고, 나머지는 신청처에서 안내받아요</p>'}
-    <p class="sm">확인된 신청 페이지 주소가 아직 없어서 바로가기 버튼은 두지 않았어요.</p></div>`;
+    ${appsOf(r).length ? appsHtml(r) : '<p class="sm">확인된 신청 페이지 주소가 아직 없어서 바로가기 버튼은 두지 않았어요.</p>'}</div>`;
 }
 const lkHost = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; } };
 const linkOf = r => (window.DWB_LINKS || {})[(r.구군 || '전국') + '|' + r.혜택명] || null;
@@ -954,6 +972,29 @@ function futureDetail(r, c) {
     ${r.신뢰도 === '보도' ? '<p class="sm"><span class="lab press">[언론보도 근거]</span> 공식 자료를 찾지 못해 언론 보도를 바탕으로 정리했어요.</p>' : ''}</div>`;
 }
 
+/* AI에게 물어보기(v14, 무료 방식): 공식 기준 + 내 상황 + 질문을 묶어 ChatGPT·Claude 새 대화로 보내요. 우리 서버는 거치지 않아요. */
+const cut = (t, n) => { t = plain(String(t || '')).replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+function askPrompt(r, q) {
+  const S = STATE || {}, c = STATE ? compute(STATE) : null, s0 = (r.출처URL || '').trim().split(/\s*[|;]\s*|\s+(?=https?:)/)[0], src = /^https?:/.test(s0) ? { url: s0.replace(/ /g, '%20') } : null;
+  const me = [c && c.hasBirth ? `${fmt(c.birth)} ${c.born ? '출생' : '출산 예정'}` : '', c && c.ORDER ? ORD_TXT[c.ORDER] : '', known(S.gu) ? S.gu : known(S.sido) ? S.sido : '', S.twin === 'y' ? '쌍둥이' : ''].filter(Boolean).join(', ');
+  return [`한국의 출산·육아 지원 제도 "${nameOf(r)}"(${scopeOf(r)})에 대해 물어볼게요.`,
+    `아래는 '돈워리 베이비해피' 앱이 공식 자료로 정리한 기준이에요. 이 기준과 최신 공식 안내(보건복지부·지자체·정부24·복지로)를 함께 확인해서 답해 주세요. 확실하지 않은 내용은 추측하지 말고, 어디에 확인하면 되는지 알려 주세요.`,
+    '', '[제도 기준]',
+    `- 대상: ${cut(r.대상 || r.대상조건, 300)}`,
+    r.금액 ? `- 금액: ${cut(r.금액, 200)}` : '',
+    r.신청기한 ? `- 신청기한: ${cut(r.신청기한, 120)}` : '',
+    r.신청처 ? `- 신청처: ${cut(r.신청처, 120)}` : '',
+    r.제외되는경우 ? `- 제외되는 경우: ${cut(r.제외되는경우, 200)}` : '',
+    r.메모 ? `- 참고: ${cut(r.메모, 300)}` : '',
+    src ? `- 출처: ${src.url}${r.확인일 ? ` (${r.확인일} 확인)` : ''}` : '',
+    '', me ? `[우리 집] ${me}` : '',
+    '', `[궁금한 점] ${q || '(여기에 적어 주세요)'}`].filter((x, i, a) => x !== '' || (a[i - 1] !== '' && i > 0)).join('\n');
+}
+const askHtml = r => `<div class="dsec ask"><h3>AI에게 물어보기 <span class="free">무료</span></h3>
+    <p class="sm">안내에 없는 세세한 경우(예: 36주에 태어나 NICU에 입원했는데 해당될까?)를 ChatGPT나 Claude에 바로 물어볼 수 있어요. 이 혜택의 공식 기준이 질문에 같이 들어가요.</p>
+    <textarea id="askq" rows="3" placeholder="궁금한 점을 적어 주세요"></textarea>
+    <div class="askbtns"><button class="btn sm" data-act="ask" data-to="gpt" data-id="${esc(r._id)}">ChatGPT에 묻기</button><button class="btn sm" data-act="ask" data-to="claude" data-id="${esc(r._id)}">Claude에 묻기</button></div>
+    <p class="sm">질문과 위 기준이 그 서비스로 보내져요(우리 앱 서버는 거치지 않아요). 아기 이름·주민번호 같은 개인정보는 적지 마세요. AI 답은 참고만 하고, 신청 전에는 담당 기관에서 확인해 주세요. 질문이 입력창에 안 들어가 있으면 붙여넣기 하세요(복사해 뒀어요).</p></div>`;
 function screenDetail(id) {
   const r = BY[id];
   if (!r) return `<section class="screen">${topBar('혜택 상세')}<div class="pad">${empty('혜택을 찾을 수 없어요', '목록으로 돌아가 다시 골라 주세요.', '<a class="btn ghost sm" href="#/">결과 보기</a>')}</div></section>`;
@@ -998,13 +1039,14 @@ function screenDetail(id) {
     ${prep && lk ? `<div class="dsec"><h3>준비물</h3><p>${esc(prep)}</p></div>` : ''}
     ${memo ? `<div class="dsec memo"><h3>참고</h3><p>${esc(plain(memo))}</p>${hasPlain(memo) ? '<p class="sm">‘소득이 높은 쪽 N%’는 전체 가구를 소득 순으로 줄 세웠을 때 소득이 많은 쪽 N%라는 뜻이에요.</p>' : ''}</div>` : ''}${lk ? '' : applyHow(r)}
     ${oldHtml}
+    ${askHtml(r)}
     <div class="trustbox"><div>${trustLabel(r.신뢰도, r._auto)} <span>${esc((r.확인일 || '').replace(/-/g, '.'))} 확인</span></div>
       <div style="margin-top:6px">${esc(ti.why)}</div>
       ${src ? `<a class="src" href="${esc(src.url)}" target="_blank" rel="noopener">출처 보기 · ${esc(src.host)} ›</a>` : ''}
       <div style="margin-top:4px">돈워리 베이비해피는 민간 서비스예요. 신청 전에 꼭 담당 기관에서 확인해 주세요.</div></div>
     <div class="spacer"></div>
     <div class="dcta">${fut ? '' : applyRow(r)}${lk && !fut ? `<a class="btn" href="${esc(lk.u)}" target="_blank" rel="noopener">신청하러 가기</a>
-      <div class="btn-note">${esc(lkHost(lk.u))}에서 새 탭으로 열려요 · ${esc(lk.k)} · ${esc((lk.d || '').replace(/-/g, '.'))} 확인</div>` : ''}</div>
+      <div class="btn-note">${esc(lkHost(lk.u))}에서 새 탭으로 열려요 · ${esc(lk.k)} · ${esc((lk.d || '').replace(/-/g, '.'))} 확인</div>${OS ? appsHtml(r) : ''}` : ''}</div>
   </section>`;
 }
 
@@ -1350,6 +1392,13 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act, id = t.dataset.id;
   if (a === 'apply') openSheet(id);
+  else if (a === 'ask') {
+    const r = BY[id]; if (!r) return;
+    const q = (document.getElementById('askq') || {}).value || '', text = askPrompt(r, q.trim());
+    const url = (t.dataset.to === 'gpt' ? 'https://chatgpt.com/?q=' : 'https://claude.ai/new?q=') + encodeURIComponent(text);
+    try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (e2) {}
+    window.open(url, '_blank', 'noopener');
+  }
   else if (a === 'got') { e.preventDefault(); e.stopPropagation(); GOT[t.dataset.k] = iso(TODAY); saveGot(); CACHE = null; render(); toast('이미 받은 혜택으로 옮겼어요. 맨 아래 “이미 받은 혜택”에서 되돌릴 수 있어요'); }
   else if (a === 'os-y' || a === 'os-n') { DRAFT.onestop = a === 'os-y' ? 'y' : 'n'; STATE = Object.assign({}, DRAFT); CACHE = null; persist(); render(); toast(a === 'os-y' ? '출생신고 때 같이 신청한 혜택은 맨 아래 “이미 받은 혜택”으로 옮겼어요' : '알겠어요. 따로 신청할 혜택으로 보여 드릴게요'); }
   else if (a === 'ungot') { e.preventDefault(); e.stopPropagation(); GOT[t.dataset.k] = false; saveGot(); CACHE = null; render(); toast('목록에 다시 넣었어요'); }
