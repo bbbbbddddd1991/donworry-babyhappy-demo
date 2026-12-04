@@ -72,6 +72,7 @@ const OPT = {
   empSp: [['y', '가입돼 있어요'], ['n', '가입하지 않았어요'], ['none', '배우자가 없어요']],
   hh: [['single_parent', '한부모 (미혼모·미혼부 포함)'], ['grand', '조손 가정'], ['disab', '장애 (부모 또는 아이)'], ['basic', '기초생활·차상위'], ['teen', '청소년 산모 (만 24세 이하)'], ['multicult', '다문화'], ['adopt', '입양 가정'], ['mil', '군인 가족'], ['farm', '농어업인'], ['nk', '북한이탈주민'], ['none', '해당 없음']],
   care: [['parent', '엄마·아빠가 직접'], ['grand', '조부모·친척이'], ['service', '돌봄 서비스(아이돌보미 등)'], ['daycare', '어린이집']],
+  health: [['premie', '이른둥이예요 (37주 전에 태어났거나 2.5kg 미만)'], ['congen', '선천성 이상 진단을 받았어요'], ['highrisk', '임신 중 고위험 임신질환으로 입원했어요 (조기진통·임신중독증 등)'], ['none', '해당 없어요']],
   months: [['lt6', '6개월 미만'], ['6to12', '6개월~1년'], ['gt12', '1년 이상']],
 };
 const INF_TOKEN = { diag: '진단', iui: '인공수정', ivf_fresh: '체외수정_신선', ivf_frozen: '체외수정_동결', egg: '난자채취' };
@@ -83,7 +84,7 @@ const optTxt = (k, v) => (OPT[k].find(o => String(o[0]) === String(v)) || [0, ''
 /* ---------- 저장 (v2, v1 정보는 옮겨 와요) ---------- */
 const KEY = 'aihyetaek.v2', KEY1 = 'aihyetaek.v1';
 const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '', onestop: '',
-  income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', role: '', empMe: '', empSp: '', salM: '', salD: '', hh: null, care: null, months: '' };
+  income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', role: '', empMe: '', empSp: '', salM: '', salD: '', hh: null, care: null, health: null, months: '' };
 function loadStore() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
@@ -320,6 +321,17 @@ function evaluate(r, S) {
     else if (rng[0] >= N) push({ k: '거주', st: 'ok', txt: `${txt} (조건에 맞아요)` });
     else if (rng[1] < N) push({ k: '거주', st: 'no', txt });
     else push({ k: '거주', st: 'unk', txt: `${txt}. 내 거주 기간(${optTxt('months', S.months)})으로는 확인이 필요해요` });
+  }
+  // 아기·임신 건강 상태 (미숙아·선천성이상아·고위험 임산부만 받는 혜택)
+  const nm = nameOf(r), wP = /미숙아|이른둥이|조산아|저체중/.test(nm), wC = /선천성\s*이상아/.test(nm), wH = /고위험\s*임산부/.test(nm);
+  if (wP || wC || wH) {
+    const hv = Array.isArray(S.health) && S.health.length && !S.health.includes('?') ? S.health : null;
+    const want = [wP && 'premie', wC && 'congen', wH && 'highrisk'].filter(Boolean);
+    const who = wH ? '고위험 임신질환으로 입원한 임산부' : [wP && '미숙아(이른둥이)', wC && '선천성이상아'].filter(Boolean).join('·');
+    const k = wH ? '임신 상태' : '아기 상태';
+    push(!hv ? { k, st: 'unk', txt: `${who}일 때 받는 혜택이에요. 해당하는지 답해 주시면 정확히 나눠 드려요` }
+      : want.some(w => hv.includes(w)) ? { k, st: 'ok', txt: `${who}에 해당한다고 답하셨어요` }
+      : { k, st: 'no', txt: `${who}만 받는 혜택이에요 (내 답: ${hv.map(x => optTxt('health', x)).join(' · ')})` });
   }
   // 난임 시술
   const itoks = splitV(r.조건_난임시술);
@@ -625,7 +637,9 @@ function steps(S) {
   if (hasSit(S, 'infert')) s.push('infStage', 'infAge', 'infCount', 'marriage');
   if (!sitKnown(S) || ['preg', 'born', 'raising'].some(k => hasSit(S, k))) s.push('birth', 'order', 'twin');
   if (known(S.birth) && d(S.birth) <= TODAY) s.push('onestop');   // 이미 태어났으면: 출생신고 때 한꺼번에 신청했는지
-  s.push('hhN', 'income', 'dual', 'care', 'role', 'empMe', 'empSp', 'sal', 'hh', 'months');
+  s.push('hhN', 'income', 'dual', 'care', 'role', 'empMe', 'empSp', 'sal', 'hh');
+  if (!sitKnown(S) || ['preg', 'born', 'raising'].some(k => hasSit(S, k))) s.push('health');
+  s.push('months');
   return s;
 }
 const salOk = v => v !== '' && v != null && v !== '?' && !isNaN(+v) && +v > 0;
@@ -690,6 +704,7 @@ function questionOf(id) {
       <div class="msg" id="salmsg" role="status">한쪽만 넣어도 돼요. 세전은 세금·4대보험을 떼기 전 금액(월급 명세서 총 지급액)이에요.</div></div><div class="stack" style="margin-top:12px"><button class="opt unk" id="salskip">잘 모르겠어요 · 건너뛰기</button></div>` };
     case 'empMe': return { t: '본인은 고용보험에 가입돼 있나요?', s: '출산·육아 휴직급여 같은 혜택을 가려요. 직장가입자면 보통 가입돼 있어요.', b: singles('empMe', true) };
     case 'empSp': return { t: '배우자는 고용보험에 가입돼 있나요?', s: '', b: singles('empSp', true) };
+    case 'health': return { t: '아기나 임신 중에 해당하는 것이 있나요?', s: '해당하는 걸 모두 골라 주세요. 미숙아·선천성이상아 의료비, 고위험 임산부 의료비처럼 해당하는 분만 받는 혜택을 나눠 드려요. 답은 이 휴대폰에만 저장돼요.', b: multis('health'), multi: 'health' };
     case 'hh': return { t: '우리 집에 해당하는 것이 있나요?', s: '해당하는 걸 모두 골라 주세요. 한부모·장애·다문화처럼 특정 가구만 받는 혜택은, 해당하지 않으면 “해당 안 될 수 있어요”로 보내 드려요.', b: multis('hh'), multi: 'hh' };
     case 'months': return { t: '지금 주소에 산 지 얼마나 됐어요?', s: '“OO시에 6개월 이상 거주” 같은 조건을 확인해요.', b: singles('months', true) };
   }
@@ -718,14 +733,14 @@ function screenQ(id, edit) {
 
 /* ---------- 화면 ---------- */
 const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
-  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', onestop: '출생신고 때 같이 신청', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', months: '지금 주소에 산 기간' };
+  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', onestop: '출생신고 때 같이 신청', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', health: '아기·임신 건강 상태', months: '지금 주소에 산 기간' };
 function ansText(k) {
   if (k === 'sal') return answered('sal') ? (DRAFT.salM === '?' && DRAFT.salD === '?' ? '잘 모르겠어요' : (() => { const a = [salOk(DRAFT.salM) ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', salOk(DRAFT.salD) ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; })()) : '아직 답하지 않았어요';
   const v = DRAFT[k];
   if (Array.isArray(v) ? !v.length : (v === '' || v == null)) return '아직 답하지 않았어요';
   if (v === '?' || (Array.isArray(v) && v.includes('?'))) return k === 'care' ? '아직 몰라요' : '잘 모르겠어요';
   switch (k) {
-    case 'sit': case 'hh': case 'care': return v.map(x => optTxt(k, x)).join(' · ');
+    case 'sit': case 'hh': case 'care': case 'health': return v.map(x => optTxt(k, x)).join(' · ');
     case 'infAge': return `만 ${v}세`;
     case 'infCount': return +v === 0 ? '아직 없어요' : +v >= 6 ? '6회 이상' : `${v}회`;
     case 'birth': return `${fmt(d(v))}${d(v) > TODAY ? ' (출산 예정)' : ''}`;
