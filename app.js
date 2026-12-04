@@ -613,6 +613,38 @@ const itemType = it => typeOf(it.r);
 const itemCore = it => it.kind === 'group' ? group2(it.list, it.ev) : card(it.r, { dl: it.dl, ev: it.ev });
 const gotBtn = r => `<button class="gotbtn" type="button" data-act="got" data-k="${esc(gk(r))}">✓ 이미 받았어요 <span>목록에서 빼기</span></button>`;
 const itemHtml = it => `<div class="cw">${itemCore(it)}${STATE && STATE.onestop === 'n' ? '' : osTag(it.r)}${gotBtn(it.r)}</div>`;
+/* ---------- 가화만사성 필름 촬영 (우리 광고, 설문 값은 밖으로 안 보내요) ---------- */
+const PHOTO = {
+  kakao: '',   // 카카오채널 주소 (예: https://pf.kakao.com/_xxxx/chat) — 작가님께 받으면 넣기
+  off: 50000, code: 'DONWORRY50',
+  sidos: ['부산광역시', '울산광역시', '경상남도'],
+};
+function photoMoment(S) {
+  if (!known(S.birth)) return { k: '촬영', t: '만삭·아기·가족 촬영' };
+  const b = d(S.birth), left = dt => Math.round((dt - TODAY) / 864e5);
+  const ms = [['만삭', addDays(b, -84), addDays(b, -28)], ['백일', addDays(b, 99)], ['돌', addDays(b, 365)]];
+  for (const [k, a, z] of ms) {
+    const end = z || a;
+    if (left(end) < -7) continue;
+    const n = left(a);
+    return { k, t: n > 0 ? `${k} 촬영까지 ${n}일 남았어요` : `지금 ${k} 촬영하기 좋은 때예요` };
+  }
+  return { k: '가족', t: '가족 촬영으로 아이 크는 모습을 남겨요' };
+}
+function photoCard(S) {
+  if (known(S.sido) && !PHOTO.sidos.includes(S.sido)) return '';
+  const m = photoMoment(S), man = PHOTO.off / 10000;
+  const kakao = PHOTO.kakao ? `<a class="btn" href="${esc(PHOTO.kakao)}" target="_blank" rel="noopener">카카오톡으로 예약 문의</a>` : `<button class="btn" type="button" disabled>카카오톡 예약 문의 (준비 중)</button>`;
+  return `<div class="sec" id="s-photo"><div class="photoad">
+    <div class="adtag">광고 · 가화만사성 필름</div>
+    <b class="pt">${esc(m.t)}</b>
+    <p>만삭·백일·돌·가족 촬영 모두, 돈워리 베이비해피 쓰시는 분은 <b>${man}만원 할인</b>해 드려요.</p>
+    <details class="coupon"><summary>할인 쿠폰 보기</summary>
+      <div class="cbox"><small>GAHWAMANSASUNG FILM</small><strong>${man}만원 할인</strong><code>${PHOTO.code}</code><small>예약 문의 때 이 화면을 보여 주세요 · 모든 촬영 적용</small></div>
+    </details>
+    ${kakao}
+  </div></div>`;
+}
 function gotSection(c) {
   if (!c.got || !c.got.length) return '';
   return `<div class="sec" id="s-got"><details class="fold"><summary><h2>이미 받은 혜택<span class="cnt">${c.got.length}</span></h2></summary>
@@ -859,6 +891,7 @@ function screenResults() {
     ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
     ${gotSection(c)}
+    ${photoCard(S)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
   </section>`;
