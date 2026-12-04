@@ -16,7 +16,7 @@ function loadSido(sido) {   // 고른 시·도 파일 하나만 불러와요(한
   if (LOADING[sido]) return LOADING[sido];
   return LOADING[sido] = new Promise(res => {
     const done = ok => { delete LOADING[sido]; if (!LOADED[sido]) { const rows = (window.DWB_LOCAL && window.DWB_LOCAL[sido]) || []; prepLocal(sido, ok ? rows : []); if (!ok) LOADED[sido].failed = true; } indexRid(); res(LOADED[sido]); };
-    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=5';
+    const sc = document.createElement('script'); sc.src = 'data/' + CODE[sido] + '.js?v=6';
     sc.onload = () => done(true); sc.onerror = () => done(false); document.head.appendChild(sc);
   });
 }
@@ -64,6 +64,7 @@ const OPT = {
   marriage: [['legal', '법적 혼인'], ['de', '사실혼']],
   order: [[1, '첫째'], [2, '둘째'], [3, '셋째 이상']],
   twin: [['n', '한 명이에요'], ['y', '쌍둥이(이상)예요']],
+  onestop: [['y', '네, 출생신고 때 같이 신청했어요'], ['n', '아니요, 따로 신청할 거예요']],
   hhN: [[1, '1명'], [2, '2명'], [3, '3명'], [4, '4명'], [5, '5명'], [6, '6명'], [7, '7명 이상']],
   dual: [['dual', '맞벌이예요'], ['single', '한 사람만 일해요'], ['none', '둘 다 일하지 않아요']],
   role: [['mom', '엄마예요'], ['dad', '아빠예요'], ['other', '다른 보호자예요']],
@@ -81,7 +82,7 @@ const optTxt = (k, v) => (OPT[k].find(o => String(o[0]) === String(v)) || [0, ''
 
 /* ---------- 저장 (v2, v1 정보는 옮겨 와요) ---------- */
 const KEY = 'aihyetaek.v2', KEY1 = 'aihyetaek.v1';
-const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '',
+const BLANK = { sido: '', gu: '', sit: null, infStage: '', infAge: '', infCount: '', marriage: '', birth: '', order: '', twin: '', onestop: '',
   income: '', hhN: '', incM: '', incU: '', incRaw: '', dual: '', role: '', empMe: '', empSp: '', salM: '', salD: '', hh: null, care: null, months: '' };
 function loadStore() {
   try {
@@ -368,6 +369,16 @@ function limitInfo(r, S) {
 const careKind = r => { const t = splitV(r.조건_가구); if (t.includes('돌봄서비스이용')) return 'service'; if (t.includes('조부모돌봄') || r.혜택ID === 'PARENT_PAY' || r.혜택ID === 'HOME_CARE') return 'direct'; return ''; };
 /* ---------- 찾기 (프로토타입 run()과 같은 규칙 + 조건 판정) ---------- */
 let CACHE = null;
+/* 이미 받은 혜택(v12): 출생신고 때 한꺼번에 받은 것처럼 이미 받은 혜택은 목록·개수에서 빼서 아래에 따로 모아요 */
+const GKEY = 'aihyetaek.got.v1';
+let GOT = (() => { try { const v = JSON.parse(localStorage.getItem(GKEY)); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (e) { return {}; } })();
+const saveGot = () => { try { localStorage.setItem(GKEY, JSON.stringify(GOT)); } catch (e) {} };
+const gk = r => r.혜택ID ? `N|${r.혜택ID}` : `L|${r.구군 || ''}|${nameOf(r).replace(/\s*\(이전 버전\)$/, '')}`;
+const osOn = S => S && S.onestop === 'y' && known(S.birth) && d(S.birth) <= TODAY;
+const isGot = (r, S = STATE) => { const v = GOT[gk(r)]; return v === false ? false : !!v || (osOn(S) && !!r.행복출산); };
+const gotAuto = (r, S = STATE) => !GOT[gk(r)] && osOn(S) && !!r.행복출산;   // 출생신고 때 같이 신청해서 빠진 것
+const OS_TXT = { law: '출생신고 때 함께 신청하는 혜택(행복출산)', doc: '출생신고 때 함께 신청할 수 있어요(구 안내 기준)', likely: '출생신고 때 함께 신청했을 수 있어요 · 지자체마다 달라요' };
+const osTag = r => r.행복출산 ? `<div class="ostag ${r.행복출산}">🧾 ${OS_TXT[r.행복출산]}</div>` : '';
 function compute(S) {
   const key = JSON.stringify(S);
   if (CACHE && CACHE.key === key) return CACHE;
@@ -409,6 +420,10 @@ function compute(S) {
   // 난임 시술 지원 구역에 이미 나온 혜택은 아래 목록에서 빼요(같은 카드가 두 번 나오지 않게)
   if (inf) { const nm = new Set(inf.map(x => nameOf(x.r))); for (let i = items.length - 1; i >= 0; i--) if (nm.has(nameOf(items[i].r))) items.splice(i, 1); }
   items.forEach(it => { it.ev = evaluate(it.r, S); });
+  const got = [];
+  const gotNow = it => isGot(it.r, S) && (!gotAuto(it.r, S) || it.ev.st === 'ok');   // 출생신고 때 같이 신청한 것은 자격이 맞는 것만 옮겨요
+  for (let i = items.length - 1; i >= 0; i--) if (gotNow(items[i])) got.unshift(items.splice(i, 1)[0]);
+  if (inf) inf = inf.filter(x => { if (gotNow(x)) { got.push({ kind: 'local', r: x.r, ev: x.ev }); return false; } return true; });
   const rank = x => !x.dl ? 1 : x.dl.cls === 'over' ? 2 : 0;
   const KO = { dated: 0, group: 1, local: 2 };
   items.sort((a, b) => KO[a.kind] - KO[b.kind] || (a.kind === 'dated' ? rank(a) - rank(b) || (a.dl && b.dl ? a.dl.end - b.dl.end : 0) : 0));
@@ -417,7 +432,7 @@ function compute(S) {
   const care = { direct: [], service: [] };
   items.forEach(it => { const k = careKind(it.r); if (k) care[k].push(it); });
   const fut = futureItems(S, hasBirth ? birth : null, hasBirth && birth <= TODAY, lifeEnd, ORDER, LOC, fl0 => stageOk(fl0, S));
-  CACHE = { fut, care, key, birth: hasBirth ? birth : null, hasBirth, gu, ORDER, items, by, dls, inf, born: hasBirth && birth <= TODAY,
+  CACHE = { got, fut, care, key, birth: hasBirth ? birth : null, hasBirth, gu, ORDER, items, by, dls, inf, born: hasBirth && birth <= TODAY,
     age13: hasBirth && lifeEnd <= TODAY, dated: nonNo.filter(x => x.kind === 'dated'), total: items.length + (inf ? inf.length : 0) };
   return CACHE;
 }
@@ -580,7 +595,15 @@ function group2(list, ev) {
     <div class="labs" style="margin:0 0 12px">${trustLabel(first.신뢰도, first._auto)}</div></div>`;
 }
 const itemType = it => typeOf(it.r);
-const itemHtml = it => it.kind === 'group' ? group2(it.list, it.ev) : card(it.r, { dl: it.dl, ev: it.ev });
+const itemCore = it => it.kind === 'group' ? group2(it.list, it.ev) : card(it.r, { dl: it.dl, ev: it.ev });
+const gotBtn = r => `<button class="gotbtn" type="button" data-act="got" data-k="${esc(gk(r))}">✓ 이미 받았어요 <span>목록에서 빼기</span></button>`;
+const itemHtml = it => `<div class="cw">${itemCore(it)}${STATE && STATE.onestop === 'n' ? '' : osTag(it.r)}${gotBtn(it.r)}</div>`;
+function gotSection(c) {
+  if (!c.got || !c.got.length) return '';
+  return `<div class="sec" id="s-got"><details class="fold"><summary><h2>이미 받은 혜택<span class="cnt">${c.got.length}</span></h2></summary>
+    <p class="lead">“이미 받았어요”를 눌렀거나 출생신고 때 같이 신청했다고 답한 혜택이에요. 위의 개수와 금액에는 넣지 않았어요. 아직 안 받은 게 있으면 다시 넣을 수 있어요.</p>
+    <div class="list">${c.got.map(it => `<div class="cw got">${itemCore(it)}${gotAuto(it.r) ? `<div class="ostag ${it.r.행복출산}">🧾 ${it.r.행복출산 === 'likely' ? '출생신고 때 같이 신청했다고 답해서 뺐어요 · 지자체마다 달라 구청에 확인해 보세요' : '출생신고 때 같이 신청했다고 답해서 뺐어요'}</div>` : ''}<button class="gotbtn back" type="button" data-act="ungot" data-k="${esc(gk(it.r))}">↺ 목록에 다시 넣기</button></div>`).join('')}</div></details></div>`;
+}
 function topBar(title, backFn = true) {
   return `<header class="bar">${backFn ? `<button class="back-btn" data-act="back" aria-label="뒤로 가기">${BACK}</button>` : ''}<div class="t">${esc(title)}</div></header>`;
 }
@@ -601,6 +624,7 @@ function steps(S) {
   s.push('sit');
   if (hasSit(S, 'infert')) s.push('infStage', 'infAge', 'infCount', 'marriage');
   if (!sitKnown(S) || ['preg', 'born', 'raising'].some(k => hasSit(S, k))) s.push('birth', 'order', 'twin');
+  if (known(S.birth) && d(S.birth) <= TODAY) s.push('onestop');   // 이미 태어났으면: 출생신고 때 한꺼번에 신청했는지
   s.push('hhN', 'income', 'dual', 'care', 'role', 'empMe', 'empSp', 'sal', 'hh', 'months');
   return s;
 }
@@ -654,6 +678,7 @@ function questionOf(id) {
     case 'birth': return { t: sitKnown(DRAFT) && !['born', 'raising'].some(k => hasSit(DRAFT, k)) ? '출산 예정일을 알려 주세요' : '아이 출생일(또는 출산 예정일)을 알려 주세요', s: '아직 태어나기 전이면 출산 예정일을 넣어 주세요.', cta: '다음', ctaId: 'next', b: qDateBody() + unkBtn('birth') };
     case 'order': return { t: '몇째 아이예요?', s: '몇째인지에 따라 지원 금액이 달라지는 혜택이 있어요.', b: singles('order', true) };
     case 'twin': return { t: '쌍둥이인가요?', s: '쌍둥이는 아이마다 따로 받는 혜택이 있어요.', b: singles('twin', true) };
+    case 'onestop': return { t: '출생신고할 때 혜택도 같이 신청했나요?', s: '주민센터나 정부24에서 출생신고하면서 첫만남이용권·부모급여·아동수당·지역 출산지원금 등을 한 번에 신청하는 걸 ‘행복출산 원스톱 서비스’라고 해요. 했다면 이미 신청한 것으로 따로 모아 드릴게요.', b: singles('onestop', true) };
     case 'hhN': return { t: '우리 집은 모두 몇 명이에요?', s: '나를 포함해 같이 사는 가구원 수예요. 아직 태어나지 않은 아이(태아)도 세어요. 소득 기준 금액이 가구원 수마다 달라서 물어봐요.', b: `<div class="grid2">${OPT.hhN.map(([v, t]) => `<button class="opt" data-k="hhN" data-v="${v}" data-num="1" aria-pressed="${pressed('hhN', v)}">${t}<span class="chk"></span></button>`).join('')}</div>${unkBtn('hhN')}` };
     case 'income': return { t: '가구 소득은 어느 정도예요?', s: '아래에서 구간을 고르거나, 맨 아래에 월 소득(또는 연소득)을 직접 넣으면 더 정확하게 비교해요.', b: incomeBody() };
     case 'dual': return { t: '맞벌이세요?', s: '맞벌이 가구를 위한 지원이 따로 있어요.', b: singles('dual', true) };
@@ -693,7 +718,7 @@ function screenQ(id, edit) {
 
 /* ---------- 화면 ---------- */
 const QLABEL = { sido: '사는 지역(시·도)', gu: '시·군·구', sit: '지금 상황', infStage: '난임 시술 단계', infAge: '여성 나이(만)', infCount: '지원받은 시술 횟수', marriage: '혼인 상태',
-  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', months: '지금 주소에 산 기간' };
+  birth: '출생일·출산 예정일', order: '몇째', twin: '쌍둥이 여부', onestop: '출생신고 때 같이 신청', hhN: '가구원 수', income: '가구 소득(기준중위소득)', dual: '맞벌이', care: '아이 돌봄', role: '나는 엄마/아빠', sal: '월급(세전)', empMe: '본인 고용보험', empSp: '배우자 고용보험', hh: '우리 집에 해당하는 것', months: '지금 주소에 산 기간' };
 function ansText(k) {
   if (k === 'sal') return answered('sal') ? (DRAFT.salM === '?' && DRAFT.salD === '?' ? '잘 모르겠어요' : (() => { const a = [salOk(DRAFT.salM) ? `엄마 ${(+DRAFT.salM).toLocaleString()}만원` : '', salOk(DRAFT.salD) ? `아빠 ${(+DRAFT.salD).toLocaleString()}만원` : ''].filter(Boolean); return a.length ? a.join(' · ') : '잘 모르겠어요'; })()) : '아직 답하지 않았어요';
   const v = DRAFT[k];
@@ -774,6 +799,8 @@ function screenResults() {
   else if (hasGu(S.sido) && !known(S.gu)) notices.push('시·군·구를 알 수 없어서 <b>전국 공통 혜택</b>과 ' + sidoShort(S.sido) + ' 전체 혜택만 보여 드려요. 내 정보에서 사는 곳을 알려 주세요.');
   if (known(S.sido) && LOADED[S.sido] && LOADED[S.sido].failed) notices.push('지역 자료를 불러오지 못했어요. 인터넷을 확인하고 다시 열어 주세요.');
   if (autoMost(S)) notices.push('이 지역은 <b>복지로 자동수집</b> 자료예요. 사람이 확인하기 전이라 시·군·구청 안내로 한 번 더 확인해 주세요.');
+  const osN = c.born && !['y', 'n'].includes(S.onestop) ? c.items.filter(it => it.r.행복출산 && it.ev.st === 'ok').length : 0;
+  const osHtml = osN ? `<div class="notice os"><b>출생신고할 때 혜택도 같이 신청했나요?</b>‘행복출산 원스톱’으로 신청했다면 받을 수 있는 혜택 중 ${osN}개는 이미 신청됐을 수 있어요. 지자체 지원금은 지역마다 달라요.<div class="osbtns"><button class="btn sm" data-act="os-y">네, 같이 했어요</button><button class="btn sm ghost" data-act="os-n">아니요</button></div></div>` : '';
   const miss = steps(DRAFT).filter(k => !answered(k));
   const missHtml = miss.length ? `<a class="notice act" href="#/edit/${miss[0]}">아직 답하지 않은 질문이 ${miss.length}개 있어요. 답하면 더 정확해져요 ›</a>` : '';
   const flt = TFILTER, pass = it => flt === '전체' || itemType(it) === flt;
@@ -799,9 +826,9 @@ function screenResults() {
         <button class="pill u" data-scroll="s-unk">확인이 필요해요 <b>${nUnk}</b></button>
         <button class="pill n" data-scroll="s-no">해당 안 될 수 있어요 <b>${nNo}</b></button>
       </div>
-      ${splitHtml}${nextAppSummary()}${nextHtml}
+      ${splitHtml}${c.got && c.got.length ? `<button class="gotlink" data-scroll="s-got">이미 받은 혜택 ${c.got.length}개는 빼고 셌어요 ›</button>` : ''}${nextAppSummary()}${nextHtml}
     </div>
-    ${watchBanner()}${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
+    ${watchBanner()}${osHtml}${missHtml}${notices.map(n => `<div class="notice">${n}</div>`).join('')}
     ${c.fut && c.fut.hit.length ? `<button class="futlink" data-scroll="s-fut"><b>곧 바뀌는 정책 ${c.fut.hit.length}건</b><span>아직 확정 전이라 위 개수·금액에는 넣지 않았어요 ›</span></button>` : ''}
     ${chipsHtml}
     ${careSection(c, pass)}
@@ -812,6 +839,7 @@ function screenResults() {
     ${sectionHtml('s-unk', '확인이 필요해요', '일부 조건은 아직 몰라서 확실하지 않아요. 카드에 확인할 것을 적었어요.', unk)}
     ${futureSection(c, flt)}
     ${sectionHtml('s-no', '해당 안 될 수 있어요', '내 조건으로는 받기 어려울 수 있어요. 이유를 적었어요. 열어서 확인해 보세요.', no, false)}
+    ${gotSection(c)}
     ${c.total ? '' : `<div class="sec">${empty('해당하는 혜택이 없어요', '답을 바꾸면 달라질 수 있어요.', '<a class="btn ghost sm" href="#/me">내 정보 바꾸기</a>')}</div>`}
     <div class="sec"><p class="about" style="margin:26px 0 24px">돈워리 베이비해피는 민간 서비스이며 정부·지자체와 관련이 없어요. 신청 전에 꼭 담당 기관에서 한 번 더 확인해 주세요.</p></div>
   </section>`;
@@ -869,7 +897,9 @@ function screenMe() {
 function applyRow(r) {
   const ap = appOf(r), id = esc(aid(r));
   if (ap) return `<a class="applied-note" href="#/apps"><b>✓ ${fmt(d(ap.appliedAt))} 신청함</b> · ${esc(astatTxt(ap.status))} <span>내 신청에서 일정 보기 ›</span></a>`;
-  return `<div class="apply-row"><button class="btn sm" data-act="apply" data-id="${id}">신청했어요</button><button class="btn sm ghost" data-act="notyet" data-id="${id}">아직 안 했어요</button></div>`;
+  const inGot = GOT[gk(r)] ? true : gotAuto(r) && STATE ? (compute(STATE).got || []).some(it => gk(it.r) === gk(r)) : false;
+  if (inGot) return `<div class="apply-row"><button class="btn sm ghost" data-act="ungot" data-k="${esc(gk(r))}">✓ 이미 받은 혜택이에요 · 목록에 다시 넣기</button></div>`;
+  return `<div class="apply-row"><button class="btn sm" data-act="apply" data-id="${id}">신청했어요</button><button class="btn sm ghost" data-act="got" data-k="${esc(gk(r))}">이미 받았어요</button></div>`;
 }
 const phoneOf = r => [...new Set(((r.신청처 || '') + ' ' + (r.메모 || '')).match(/\b0\d{1,2}[-)]\s?\d{3,4}-\d{4}\b|\b1\d{3}-\d{4}\b/g) || [])].slice(0, 3);
 const basisOf = r => { const t = [r.대상, r.대상조건, r.메모, r.제외되는경우].join(' '); return /소득인정액/.test(t) ? '소득인정액(소득+재산)' : /건강보험료|건보료/.test(t) ? '건강보험료' : '기관이 정한 가구 소득'; };
@@ -1320,6 +1350,9 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-act]'); if (!t) return;
   const a = t.dataset.act, id = t.dataset.id;
   if (a === 'apply') openSheet(id);
+  else if (a === 'got') { e.preventDefault(); e.stopPropagation(); GOT[t.dataset.k] = iso(TODAY); saveGot(); CACHE = null; render(); toast('이미 받은 혜택으로 옮겼어요. 맨 아래 “이미 받은 혜택”에서 되돌릴 수 있어요'); }
+  else if (a === 'os-y' || a === 'os-n') { DRAFT.onestop = a === 'os-y' ? 'y' : 'n'; STATE = Object.assign({}, DRAFT); CACHE = null; persist(); render(); toast(a === 'os-y' ? '출생신고 때 같이 신청한 혜택은 맨 아래 “이미 받은 혜택”으로 옮겼어요' : '알겠어요. 따로 신청할 혜택으로 보여 드릴게요'); }
+  else if (a === 'ungot') { e.preventDefault(); e.stopPropagation(); GOT[t.dataset.k] = false; saveGot(); CACHE = null; render(); toast('목록에 다시 넣었어요'); }
   else if (a === 'notyet') toast('아직 안 했어요로 두고, 마감 목록에 계속 보여 드릴게요');
   else if (a === 'astat') { const x = APPS.find(z => z.id === id); if (x) { x.status = t.dataset.v; saveApps(); render(); } }
   else if (a === 'adel') { if (confirm('이 신청 기록을 지울까요? 지우면 되돌릴 수 없어요.')) { APPS = APPS.filter(z => z.id !== id); saveApps(); render(); } }
@@ -1437,10 +1470,26 @@ function wageCard(r) {   // 카드 큰 금액 바꾸기: 월급을 알면 내 �
   return { head, chips: chips.slice(0, 4), cta: '' };
 }
 const chipsOf = r => Array.isArray(r.금액_칩) ? r.금액_칩 : [];
+/* 몇째에 맞는 금액(v12): 칩이 '첫째 50만 / 둘째 이상 100만'처럼 순서별이면 내 아이 순서의 금액을 크게 보여 줘요 */
+const ORD_N = { 첫째: 1, 둘째: 2, 셋째: 3, 넷째: 4, 다섯째: 5 };
+function ordAmount(r) {
+  const k = STATE && +STATE.order; if (!k) return null;
+  const chips = Array.isArray(r.금액_칩) ? r.금액_칩 : [];
+  const parsed = chips.map(c => { const m = String(c).match(/^(첫째|둘째|셋째|넷째|다섯째)(\s*이상)?\s+(.+)$/); return m ? { n: ORD_N[m[1]], plus: !!m[2], amt: m[3], c } : null; });
+  const ords = parsed.filter(Boolean);
+  if (ords.length < 1) return null;
+  // 순서 말고 다른 돈 칩(예: '출산축하금 50만')이 같이 있으면 더해야 할 수 있어 건드리지 않아요
+  if (chips.some((c, i) => !parsed[i] && /\d/.test(c) && !/회\s*(지급|분할)$/.test(c))) return null;
+  let hit = ords.find(x => x.n === k) || ords.filter(x => x.plus && x.n <= k).sort((a, b) => b.n - a.n)[0];
+  if (!hit) return null;
+  const amt = /[원%]$/.test(hit.amt) ? hit.amt : hit.amt + '원';
+  return { head: amt, label: k >= 3 && hit.n === 3 && !hit.plus && ords.some(x => x.n > 3) ? '셋째 기준(넷째부터 더 많아요)' : `${ORD_TXT[Math.min(k, 3)]} 기준`, hit: hit.c };
+}
 function amtBlock(r, o = {}) {
-  const w = wageCard(r), hl = r.금액_헤드라인;
+  const w = wageCard(r), oa = w && w.head ? null : ordAmount(r), hl = oa ? oa.head : r.금액_헤드라인;
   const head = w && w.head ? w.head : (hl || amountOf(r));
-  const chips = w && w.head ? w.chips : chipsOf(r);
+  const chips0 = w && w.head ? w.chips : chipsOf(r);
+  const chips = oa ? [`우리 아이 ${oa.label}`, ...chips0.filter(c => c !== oa.hit)] : chips0;
   const cls = hl || (w && w.head) ? 'amt-h' : 'amt';
   return `<div class="${cls}">${esc(plain(head))}</div>${chips.length ? `<div class="achips">${chips.map(c => `<span>${esc(plain(c))}</span>`).join('')}</div>` : ''}${w && w.cta ? `<div class="wcta">${esc(w.cta)}</div>` : ''}`;
 }
